@@ -1,0 +1,18 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Run Agent",
+            "type": "python",
+            "request": "launch",
+            "python": "${workspaceFolder}/venv/bin/python",
+            "program": "${workspaceFolder}/venv/bin/adk",
+            "envFile": "${workspaceFolder}/insta_agent/.env",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}",
+            "args": ["web", "--no-reload", "--log_level", "debug"],
+            // 
+        }
+    ]
+}
