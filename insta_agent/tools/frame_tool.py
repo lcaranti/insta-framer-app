@@ -6,12 +6,6 @@ from uuid import uuid4
 
 from google.adk.tools import ToolContext
 
-# TODO: We should eventually migrate the artifact saving to use tool_context if possible
-# or a standard ADK mechanism, but for now we keep the service for SAVING results
-# until we confirm how tools return artifacts in the new flow.
-# However, for INPUTS, we will use ToolContext.
-from insta_agent.services.artifact_service import artifact_service
-
 
 async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: bool = False) -> str:
     """
@@ -32,8 +26,7 @@ async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: b
 
     decoded_images = []
     for img_str in images:
-        # 1. Check if it's a direct artifact ID (UUID format) by trying to load it
-        # We assume most inputs are artifact IDs now.
+        # 1. Check if it's a direct artifact ID (UUID format or our hash format) by trying to load it
         try:
             # Try to load as artifact first
             part = await tool_context.load_artifact(filename=img_str)
@@ -195,9 +188,22 @@ async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: b
     output_image.save(img_byte_arr, format='JPEG', quality=95)
     img_bytes = img_byte_arr.getvalue()
 
-    # Save the resulting image to the artifact service
-    # TODO: In the future, we might want to use tool_context.save_artifact if available/appropriate
-    # But for now, we continue using the existing service for output persistence
-    artifact_id = artifact_service.save_artifact(img_bytes)
+    # Save the resulting image to the artifact service using ToolContext
+    # We generate a UUID for the output artifact.
+    # Note: We construct a Part-like object or pass bytes directly if allowed. 
+    # Checking save_artifact signature usually it accepts 'artifact' which can be bytes or Part.
+    # If it expects a Part, we might need to construct one, but often bytes work or we can make a simple object.
+    # Let's try passing bytes first or constructing a minimal structure if needed.
+    # Actually, let's look at how we saved input: `await context.save_artifact(filename=..., artifact=part)`
+    # The `part` there was a `Part` object from the LLM request.
+    # If we pass bytes, ADK might wrap it. 
+    
+    from google.genai.types import Part, Blob
+    # Create a Part object for the image
+    # We need to know the mime type, JPEG here.
+    output_part = Part(inline_data=Blob(mime_type="image/jpeg", data=img_bytes))
+    
+    artifact_id = str(uuid4()) + ".jpg" # Adding extension makes it friendlier
+    await tool_context.save_artifact(filename=artifact_id, artifact=output_part)
 
     return f"Framed image saved as artifact with ID: {artifact_id}"

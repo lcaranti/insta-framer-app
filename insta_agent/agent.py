@@ -1,3 +1,4 @@
+import hashlib
 from uuid import uuid4
 from google.adk.agents.llm_agent import Agent
 from google.adk.agents.callback_context import CallbackContext
@@ -12,29 +13,55 @@ async def before_model_callback(
     """
     Scans the LLM request for inline data (images), saves them as artifacts,
     and injects a system note so the LLM knows the artifact ID to use.
+    
+    Uses content hashing to generate consistent artifact IDs and prevents
+    duplicate processing of the same image in the same turn.
     """
+    # Track which IDs we've processed in THIS turn to avoid duplicates if 
+    # the same image appears multiple times in one request (unlikely but possible)
+    processed_ids = set()
+
     for content in llm_request.contents:
         if not content.parts:
             continue
         
         # We need to iterate over a copy or use an index because we might modify parts
-        for part in content.parts:
+        original_parts = list(content.parts)
+        for part in original_parts:
             if part.inline_data:
-                # Generate a unique ID for this image
-                artifact_id = str(uuid4())
+                # Generate a stable ID based on content hash
+                # hash(bytes) -> hex string
+                content_hash = hashlib.sha256(part.inline_data.data).hexdigest()
+                artifact_id = f"img_{content_hash[:16]}" # Shorten for readability, still unique enough
                 
-                # Save the part (image) as an artifact
+                # Check if we already have this artifact saved? 
+                # ADK artifact service is idempotent for overwrites usually, 
+                # but we can just save it again to be sure it's available.
+                # The overhead is low if it's in memory.
                 await callback_context.save_artifact(
                     filename=artifact_id, 
                     artifact=part
                 )
                 
-                # Inject a system note into the conversation so the model knows
-                # "I have received an image, and its ID is <artifact_id>"
-                # We can append a text part to this same content block
-                content.parts.append(
-                    type(part)(text=f"\n[System: Image saved as artifact ID: {artifact_id}]")
-                )
+                # Check if we already injected a note for this artifact ID in this content block
+                # This prevents appending the same system note multiple times if the 
+                # request is re-processed or if we have history.
+                
+                # We look at ALL parts in this content block to see if our note calls it out
+                already_noted = False
+                note_text = f"[System: Image saved as artifact ID: {artifact_id}]"
+                
+                for p in content.parts:
+                    if p.text and note_text in p.text:
+                        already_noted = True
+                        break
+                
+                if not already_noted and artifact_id not in processed_ids:
+                    # Inject a system note into the conversation
+                    content.parts.append(
+                        type(part)(text=f"\n{note_text}")
+                    )
+                    processed_ids.add(artifact_id)
 
 
 root_agent = Agent(
@@ -56,6 +83,5 @@ When you get a list of images, do the following:
 5. Return the framed images to the user. 
     """,
     tools=[frame_tool],
-    before_model_callback=before_model_callback,
-    before_tool_callback=debug_before_tool_callback,
+    before_model_callback=before_model_callback
 )
