@@ -28,14 +28,14 @@ async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: b
     for img_str in images:
         # 1. Check if it's a direct artifact ID (UUID format or our hash format) by trying to load it
         try:
-            # Try to load as artifact first
             part = await tool_context.load_artifact(filename=img_str)
             if part and part.inline_data:
                 decoded_images.append(Image.open(io.BytesIO(part.inline_data.data)))
                 continue
-        except Exception:
-            # If standard loading failed, it might not be an artifact ID
-            pass
+            else:
+                print(f"[frame_tool] load_artifact('{img_str}') returned part={part}, inline_data={getattr(part, 'inline_data', None) if part else 'N/A'}")
+        except Exception as e:
+            print(f"[frame_tool] load_artifact('{img_str}') raised: {type(e).__name__}: {e}")
             
         # 2. Check if it's a URL (e.g. from ADK upload)
         if img_str.startswith('http') or img_str.startswith('file://'):

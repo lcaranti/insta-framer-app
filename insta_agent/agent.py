@@ -1,67 +1,54 @@
 import hashlib
-from uuid import uuid4
+from typing import List
 from google.adk.agents.llm_agent import Agent
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.agents import LiveRequest
-from google.adk.tools import ToolContext
+from google.genai.types import Part
 from insta_agent.tools.frame_tool import frame_tool
+
+
+async def _handle_image_upload(part: Part, callback_context: CallbackContext, existing_artifacts: set) -> List[Part]:
+    artifact_id = _make_artifact_id(part)
+
+    # KEY: only save if not already stored — prevents re-saving on every LLM call
+    if artifact_id not in existing_artifacts:
+        await callback_context.save_artifact(filename=artifact_id, artifact=part)
+        existing_artifacts.add(artifact_id)
+
+    # Use type(part) to dynamically instantiate the correct Part class (handles test fakes seamlessly)
+    return [
+        type(part)(text=f"[Uploaded Image] artifact_id: {artifact_id}"),
+        part,  # Keep inline so LLM can also visually see it
+    ]
+
+def _make_artifact_id(part: Part) -> str:
+    """Stable hash-based ID derived from content — same image = same ID."""
+    name = getattr(part.inline_data, 'display_name', "image") or "image"
+    data = part.inline_data.data
+    digest = hashlib.sha256(name.encode() + data).hexdigest()[:16]
+    ext = part.inline_data.mime_type.split("/")[-1]
+    return f"usr_img_{digest}.{ext}"
 
 
 async def before_model_callback(
     callback_context: CallbackContext, llm_request: LiveRequest
 ) -> None:
-    """
-    Scans the LLM request for inline data (images), saves them as artifacts,
-    and injects a system note so the LLM knows the artifact ID to use.
-    
-    Uses content hashing to generate consistent artifact IDs and prevents
-    duplicate processing of the same image in the same turn.
-    """
-    # Track which IDs we've processed in THIS turn to avoid duplicates if 
-    # the same image appears multiple times in one request (unlikely but possible)
-    processed_ids = set()
+    """Intercept LLM request: save new image uploads as artifacts, inject artifact ID as text."""
+    existing_artifacts = set(await callback_context.list_artifacts())
 
     for content in llm_request.contents:
         if not content.parts:
             continue
-        
-        # We need to iterate over a copy or use an index because we might modify parts
-        original_parts = list(content.parts)
-        for part in original_parts:
-            if part.inline_data:
-                # Generate a stable ID based on content hash
-                # hash(bytes) -> hex string
-                content_hash = hashlib.sha256(part.inline_data.data).hexdigest()
-                artifact_id = f"img_{content_hash[:16]}" # Shorten for readability, still unique enough
-                
-                # Check if we already have this artifact saved? 
-                # ADK artifact service is idempotent for overwrites usually, 
-                # but we can just save it again to be sure it's available.
-                # The overhead is low if it's in memory.
-                await callback_context.save_artifact(
-                    filename=artifact_id, 
-                    artifact=part
-                )
-                
-                # Check if we already injected a note for this artifact ID in this content block
-                # This prevents appending the same system note multiple times if the 
-                # request is re-processed or if we have history.
-                
-                # We look at ALL parts in this content block to see if our note calls it out
-                already_noted = False
-                note_text = f"[System: Image saved as artifact ID: {artifact_id}]"
-                
-                for p in content.parts:
-                    if p.text and note_text in p.text:
-                        already_noted = True
-                        break
-                
-                if not already_noted and artifact_id not in processed_ids:
-                    # Inject a system note into the conversation
-                    content.parts.append(
-                        type(part)(text=f"\n{note_text}")
-                    )
-                    processed_ids.add(artifact_id)
+
+        modified_parts = []
+        for part in content.parts:
+            if getattr(part, 'inline_data', None):
+                processed = await _handle_image_upload(part, callback_context, existing_artifacts)
+            else:
+                processed = [part]
+            modified_parts.extend(processed)
+
+        content.parts = modified_parts
 
 
 root_agent = Agent(
@@ -74,11 +61,11 @@ Your task is to take as input a set of images, and create an engaging post.
 When you get a list of images, do the following:
 1. Decide which pictures to keep and which ones to discard. If any should be improved, tell me to edit some further. Be brutally honest. 
 2. Once the images are good, decide how to organize them into pages. The post should always start with a full-size 5x4 photo. Then it should with a certain number of images, arranged with a white background (i.e. 2 or 3 or 4 per page, for instance). Choose the order, framing and everything based on your artistic sense. If one or mroe pictures fall on the same page, they should have the same aspect ratio. They will be resized to be identical in appearance. 
-3. Once decided the order and framing, send each image (or set of images) for each page of the post to the frame_tool. 
-   - If the user uploaded an image and you have its artifact ID, pass the artifact ID string.
-   - If you have an image URL, pass the URL string directly. The tool can handle URLs.
-   - If you have the image data, pass it as a base64 encoded string.
-   - The tool will reply with one framed image per page (as an artifact ID).
+3. Once decided the order and framing, send each image (or set of images) for each page of the post to the frame_tool.
+   When the user uploads an image, you will see it tagged as:
+   [Uploaded Image] artifact_id: <id>
+   Use this artifact_id string when passing the image to the tool. Do NOT guess or fabricate artifact IDs.
+   If you have an image URL, pass the URL string directly.
 4. Check if the final result is good enough. If not, re-iterate with the frame_tool, repeating step 3, until your artistic creativity is satisfied. You can pass the artifact ID returned by the previous step back to the frame_tool if needed.
 5. Return the framed images to the user. 
     """,
