@@ -139,7 +139,7 @@ celerybeat.pid
 .envrc
 .venv
 env/
-venv/
+services/venv/
 ENV/
 env.bak/
 venv.bak/
@@ -209,3 +209,13 @@ __marimo__/
 
 
 *.code-workspace
+
+# Frontend (SvelteKit)
+frontend/node_modules/
+frontend/.svelte-kit/
+frontend/build/
+frontend/.env
+uploads/
+photos/
+
+.DS_Store

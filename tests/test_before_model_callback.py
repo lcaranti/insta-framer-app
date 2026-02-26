@@ -89,7 +89,7 @@ import importlib.util, pathlib
 
 _spec = importlib.util.spec_from_file_location(
     "insta_agent.agent",
-    pathlib.Path(__file__).resolve().parent.parent / "insta_agent" / "agent.py",
+    pathlib.Path(__file__).resolve().parent.parent / "services" / "insta_agent" / "agent.py",
 )
 _mod = importlib.util.module_from_spec(_spec)
 

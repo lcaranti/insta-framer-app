@@ -4,7 +4,7 @@ from google.adk.agents.llm_agent import Agent
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.agents import LiveRequest
 from google.genai.types import Part
-from insta_agent.tools.frame_tool import frame_tool
+from .tools.frame_tool import frame_tool
 
 
 async def _handle_image_upload(part: Part, callback_context: CallbackContext, existing_artifacts: set) -> List[Part]:
@@ -51,8 +51,12 @@ async def before_model_callback(
         content.parts = modified_parts
 
 
-root_agent = Agent(
-    model='gemini-2.5-flash-lite',
+class InstaFramerAgent(Agent):
+    """Custom agent class to ensure correct app name inference by ADK."""
+    pass
+
+root_agent = InstaFramerAgent(
+    model='gemini-2.5-flash',
     name='root_agent',
     description='A helpful assistant for user questions.',
     instruction="""

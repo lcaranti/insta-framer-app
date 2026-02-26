@@ -2,4 +2,6 @@ google-adk
 Pillow
 google-cloud-storage      # Optional: for GCS artifact storage
 google-cloud-aiplatform   # Optional: for Vertex AI models
-google-generativeai       # Optional: for AI Studio models
+google-generativeai       # Optional: for AI Studio modelspytest
+httpx
+pytest-asyncio

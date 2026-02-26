@@ -2,17 +2,61 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Run Agent",
+            "name": "Backend: FastAPI",
             "type": "python",
             "request": "launch",
-            "python": "${workspaceFolder}/venv/bin/python",
-            "program": "${workspaceFolder}/venv/bin/adk",
-            "envFile": "${workspaceFolder}/insta_agent/.env",
+            "python": "${workspaceFolder}/services/venv/bin/python",
+            "program": "${workspaceFolder}/services/venv/bin/uvicorn",
+            "args": [
+                "services.server:app",
+                "--reload",
+                "--host",
+                "0.0.0.0",
+                "--port",
+                "8000"
+            ],
+            "envFile": "${workspaceFolder}/services/insta_agent/.env",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "cwd": "${workspaceFolder}"
+        },
+        {
+            "name": "Frontend: SvelteKit",
+            "type": "pwa-node",
+            "request": "launch",
+            "cwd": "${workspaceFolder}/ui",
+            "runtimeExecutable": "npm",
+            "runtimeArgs": [
+                "run",
+                "dev"
+            ],
+            "console": "integratedTerminal"
+        },
+        {
+            "name": "Original Agent (CLI)",
+            "type": "python",
+            "request": "launch",
+            "python": "${workspaceFolder}/services/venv/bin/python",
+            "program": "${workspaceFolder}/services/venv/bin/adk",
+            "envFile": "${workspaceFolder}/services/insta_agent/.env",
             "console": "integratedTerminal",
             "justMyCode": true,
             "cwd": "${workspaceFolder}",
-            "args": ["web", "--no-reload", "--log_level", "debug"],
-            // 
+            "args": [
+                "web",
+                "--no-reload",
+                "--log_level",
+                "debug"
+            ]
+        }
+    ],
+    "compounds": [
+        {
+            "name": "Full Stack: Run All",
+            "configurations": [
+                "Backend: FastAPI",
+                "Frontend: SvelteKit"
+            ]
         }
     ]
 }
