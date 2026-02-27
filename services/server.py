@@ -137,7 +137,13 @@ async def chat_endpoint(request: ChatRequest):
             
         return ChatResponse(response=final_text)
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        error_msg = str(e)
+        if "429" in error_msg or "RESOURCE_EXHAUSTED" in error_msg or "quota" in error_msg.lower():
+            raise HTTPException(
+                status_code=429, 
+                detail="Our AI model quota has been temporarily exceeded. Please wait a moment and try again."
+            )
+        raise HTTPException(status_code=500, detail=error_msg)
 
 @app.post("/api/upload")
 async def upload_images(files: List[UploadFile] = File(...)):

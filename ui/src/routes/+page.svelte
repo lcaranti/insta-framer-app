@@ -91,7 +91,12 @@
         body: JSON.stringify({ message: userMessage }),
       });
 
-      if (!response.ok) throw new Error("Failed to send message");
+      if (!response.ok) {
+        if (response.status === 429) {
+          throw new Error("QUOTA_EXCEEDED");
+        }
+        throw new Error("Failed to send message");
+      }
 
       const data = await response.json();
       messages.push({
@@ -99,12 +104,19 @@
         content: data.response,
         timestamp: new Date(),
       });
-    } catch (error) {
+    } catch (error: any) {
       console.error(error);
+      let errorMessage =
+        "Sorry, I encountered an error communicating with the backend.";
+
+      if (error.message === "QUOTA_EXCEEDED") {
+        errorMessage =
+          "⚠️ **High Demand**\n\nI've temporarily reached my AI processing limit. Please take a short break and try again in a minute! 🎨✨";
+      }
+
       messages.push({
         role: "assistant",
-        content:
-          "Sorry, I encountered an error communicating with the backend.",
+        content: errorMessage,
         timestamp: new Date(),
       });
     } finally {
@@ -502,7 +514,7 @@
 
     <div class="text-center mt-3 hidden sm:block">
       <p class="text-[10px] text-[#8E8E8E] font-medium tracking-wide uppercase">
-        Powered by Gemini & ADK
+        Build by Leo in Zurich - Powered by Gemini & ADK
       </p>
     </div>
   </div>
