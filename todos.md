@@ -1,4 +1,2 @@
-- load multiple images at the same time as input
-- make images in ui downloadable
 - dockerize backend
 - make pretty
