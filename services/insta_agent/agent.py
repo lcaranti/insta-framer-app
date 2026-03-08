@@ -56,7 +56,7 @@ class InstaFramerAgent(Agent):
     pass
 
 root_agent = InstaFramerAgent(
-    model='gemini-3-pro-preview',
+    model='gemini-3-flash-preview',
     name='root_agent',
     description='A helpful assistant for user questions.',
     instruction="""
