@@ -446,6 +446,12 @@
     }
   }
 
+  function handleGenerateCaption() {
+    inputMessage = "Please generate a short, professional Instagram caption and relevant hashtags for these framed images.";
+    chatOpen = true;
+    handleSendMessage();
+  }
+
   function handleChatKeyDown(e: KeyboardEvent) {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -894,36 +900,46 @@
             <Trash2 class="h-3 w-3" /> Clear
           </Button>
 
-          <button
-            onclick={handleAnalyze}
-            disabled={isProcessing}
-            class="relative flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#1D1D1F] text-white text-[13px] font-medium tracking-[-0.02em] shadow-[0_2px_8px_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.06)] transition-all duration-300 hover:shadow-[0_4px_20px_rgba(0,0,0,0.2)] hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:shadow-none"
-          >
-            {#if isProcessing}
-              <Loader2 class="h-3.5 w-3.5 animate-spin" />
-            {:else}
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                class="h-3.5 w-3.5 text-[#FF6B4A]"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path
-                  d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"
-                />
-              </svg>
-            {/if}
-            <span>{isProcessing ? "Processing..." : "Analyze & Frame"}</span>
-            {#if !isProcessing}
-              <span
-                class="ml-0.5 text-white/50 bg-white/10 px-1.5 rounded-md text-[11px]"
-                >{uploadedImages.length}</span
-              >
-            {/if}
-          </button>
+          <div class="flex items-center gap-3">
+            <button
+              onclick={handleGenerateCaption}
+              disabled={isProcessing}
+              class="relative flex items-center gap-2 px-4 py-2 text-[13px] font-medium tracking-[-0.02em] text-[#1D1D1F] transition-all duration-300 hover:text-[#FF6B4A] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <MessageCircle class="h-3.5 w-3.5" />
+              <span>Generate Caption</span>
+            </button>
+            <button
+              onclick={handleAnalyze}
+              disabled={isProcessing}
+              class="relative flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#1D1D1F] text-white text-[13px] font-medium tracking-[-0.02em] shadow-[0_2px_8px_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.06)] transition-all duration-300 hover:shadow-[0_4px_20px_rgba(0,0,0,0.2)] hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:scale-100 disabled:hover:shadow-none"
+            >
+              {#if isProcessing}
+                <Loader2 class="h-3.5 w-3.5 animate-spin" />
+              {:else}
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  class="h-3.5 w-3.5 text-[#FF6B4A]"
+                  stroke="currentColor"
+                  stroke-width="1.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path
+                    d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"
+                  />
+                </svg>
+              {/if}
+              <span>{isProcessing ? "Processing..." : "Analyze & Frame"}</span>
+              {#if !isProcessing}
+                <span
+                  class="ml-0.5 text-white/50 bg-white/10 px-1.5 rounded-md text-[11px]"
+                  >{uploadedImages.length}</span
+                >
+              {/if}
+            </button>
+          </div>
         </div>
       {/if}
     </main>

@@ -72,6 +72,7 @@ When you get a list of images, do the following:
    If you have an image URL, pass the URL string directly.
 4. Check if the final result is good enough. If not, re-iterate with the frame_tool, repeating step 3, until your artistic creativity is satisfied. You can pass the artifact ID returned by the previous step back to the frame_tool if needed.
 5. Return the framed images to the user. 
+6. If the user explicitly asks for a caption or hashtags, generate a simple, short, professional Instagram caption and relevant hashtags for the images you just framed.
     """,
     tools=[frame_tool],
     before_model_callback=before_model_callback
