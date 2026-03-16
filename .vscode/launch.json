@@ -41,7 +41,7 @@
             "envFile": "${workspaceFolder}/services/insta_agent/.env",
             "console": "integratedTerminal",
             "justMyCode": true,
-            "cwd": "${workspaceFolder}",
+            "cwd": "${workspaceFolder}/services",
             "args": [
                 "web",
                 "--no-reload",
