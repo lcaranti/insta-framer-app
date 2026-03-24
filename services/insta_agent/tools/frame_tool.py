@@ -10,6 +10,8 @@ from google.adk.tools import ToolContext
 async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: bool = False) -> str:
     """
     A tool that frames one or more images and returns a single JPG image.
+    IMPORTANT: All images passed for a single frame must share the same orientation.
+    They must be either ALL horizontal/square (aspect ratio >= 1) or ALL vertical (aspect ratio < 1).
 
     Args:
         images: A list of one or more images to be framed. Each image can be:
@@ -88,6 +90,11 @@ async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: b
     if not decoded_images:
         raise ValueError("No valid images could be decoded from the input. Please ensure inputs are valid artifact IDs, base64 strings, or accessible URLs.")
 
+    # Prevent visual clipping and padding distortion by enforcing consistent orientation
+    is_landscape_or_square = [img.width / img.height >= 1.0 for img in decoded_images]
+    if not (all(is_landscape_or_square) or not any(is_landscape_or_square)):
+        raise ValueError("All images must be either entirely horizontal/square or entirely vertical.")
+
     # Canvas settings
     CANVAS_WIDTH = 1080
     CANVAS_HEIGHT = 1350
@@ -133,33 +140,58 @@ async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: b
             output_image.paste(img, (x, y))
             
         elif num_images == 2:
-            # Vertical stack
-            img_height = (CANVAS_HEIGHT - 3 * PADDING) // 2
-            target_width = CANVAS_WIDTH - 2 * PADDING
-            
-            y_offset = PADDING
-            for img in decoded_images[:2]:
-                img.thumbnail((target_width, img_height), Image.Resampling.LANCZOS)
-                x = (CANVAS_WIDTH - img.width) // 2
-                # Center in the slot
-                slot_y_center = y_offset + img_height // 2
-                y = slot_y_center - img.height // 2
-                output_image.paste(img, (x, y))
-                y_offset += img_height + PADDING
+            is_horizontal = decoded_images[0].width / decoded_images[0].height >= 1.0
+            if is_horizontal:
+                img_height = (CANVAS_HEIGHT - 3 * PADDING) // 2
+                target_width = CANVAS_WIDTH - 2 * PADDING
+                
+                y_offset = PADDING
+                for img in decoded_images[:2]:
+                    img.thumbnail((target_width, img_height), Image.Resampling.LANCZOS)
+                    x = (CANVAS_WIDTH - img.width) // 2
+                    slot_y_center = y_offset + img_height // 2
+                    y = slot_y_center - img.height // 2
+                    output_image.paste(img, (x, y))
+                    y_offset += img_height + PADDING
+            else:
+                img_width = (CANVAS_WIDTH - 3 * PADDING) // 2
+                target_height = CANVAS_HEIGHT - 2 * PADDING
+                
+                x_offset = PADDING
+                for img in decoded_images[:2]:
+                    img.thumbnail((img_width, target_height), Image.Resampling.LANCZOS)
+                    slot_x_center = x_offset + img_width // 2
+                    x = slot_x_center - img.width // 2
+                    y = (CANVAS_HEIGHT - img.height) // 2
+                    output_image.paste(img, (x, y))
+                    x_offset += img_width + PADDING
 
         elif num_images == 3:
-             # Vertical stack
-            img_height = (CANVAS_HEIGHT - 4 * PADDING) // 3
-            target_width = CANVAS_WIDTH - 2 * PADDING
-            
-            y_offset = PADDING
-            for img in decoded_images[:3]:
-                img.thumbnail((target_width, img_height), Image.Resampling.LANCZOS)
-                x = (CANVAS_WIDTH - img.width) // 2
-                slot_y_center = y_offset + img_height // 2
-                y = slot_y_center - img.height // 2
-                output_image.paste(img, (x, y))
-                y_offset += img_height + PADDING
+            is_horizontal = decoded_images[0].width / decoded_images[0].height >= 1.0
+            if is_horizontal:
+                img_height = (CANVAS_HEIGHT - 4 * PADDING) // 3
+                target_width = CANVAS_WIDTH - 2 * PADDING
+                
+                y_offset = PADDING
+                for img in decoded_images[:3]:
+                    img.thumbnail((target_width, img_height), Image.Resampling.LANCZOS)
+                    x = (CANVAS_WIDTH - img.width) // 2
+                    slot_y_center = y_offset + img_height // 2
+                    y = slot_y_center - img.height // 2
+                    output_image.paste(img, (x, y))
+                    y_offset += img_height + PADDING
+            else:
+                img_width = (CANVAS_WIDTH - 4 * PADDING) // 3
+                target_height = CANVAS_HEIGHT - 2 * PADDING
+                
+                x_offset = PADDING
+                for img in decoded_images[:3]:
+                    img.thumbnail((img_width, target_height), Image.Resampling.LANCZOS)
+                    slot_x_center = x_offset + img_width // 2
+                    x = slot_x_center - img.width // 2
+                    y = (CANVAS_HEIGHT - img.height) // 2
+                    output_image.paste(img, (x, y))
+                    x_offset += img_width + PADDING
                 
         elif num_images >= 4:
             # 2x2 Grid (take first 4)

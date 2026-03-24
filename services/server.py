@@ -1,34 +1,37 @@
-from fastapi import FastAPI, UploadFile, File, Form, HTTPException, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from typing import List, Optional
-import uvicorn
-import io
+import glob
+import hashlib
+import mimetypes
 import os
-from google.genai.types import Part, Blob
+import re
+
+import uvicorn
+import google.genai._api_client as api_client
+from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+
 from google.genai.types import Part, Blob, Content
+from google.adk.apps.app import App
 from google.adk.runners import Runner
 from google.adk.sessions.in_memory_session_service import InMemorySessionService
 from google.adk.artifacts.file_artifact_service import FileArtifactService
 
-# Load environment variables from insta_agent/.env if it exists
-def load_env(path: str):
-    if os.path.exists(path):
-        with open(path, "r") as f:
-            for line in f:
-                line = line.strip()
-                if line and not line.startswith("#") and "=" in line:
-                    key, value = line.split("=", 1)
-                    os.environ[key.strip()] = value.strip()
+from services.insta_agent.agent import root_agent
+
+def load_env(path: str) -> None:
+    if not os.path.exists(path):
+        return
+    with open(path, "r") as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                key, value = line.split("=", 1)
+                os.environ[key.strip()] = value.strip()
 
 load_env("services/insta_agent/.env")
 
-# Patch google-genai BaseApiClient to prevent cleanup crash
-
-# Patch google-genai BaseApiClient to prevent cleanup crash
-# This addresses AttributeError: 'BaseApiClient' object has no attribute '_aiohttp_session'
-import google.genai._api_client as api_client
+# Addresses AttributeError: 'BaseApiClient' object has no attribute '_aiohttp_session' when shutting down
 original_aclose = api_client.BaseApiClient.aclose
 async def patched_aclose(self):
     if not hasattr(self, '_aiohttp_session'):
@@ -36,18 +39,9 @@ async def patched_aclose(self):
     return await original_aclose(self)
 api_client.BaseApiClient.aclose = patched_aclose
 
-from google.adk.apps.app import App
-
-# Import the pre-configured agent
-from services.insta_agent.agent import root_agent
-
-# Initialize ADK App, Runner and Session Service
 session_service = InMemorySessionService()
 artifact_service = FileArtifactService(root_dir="uploads")
-app_adk = App(
-    name="insta_agent",
-    root_agent=root_agent
-)
+app_adk = App(name="insta_agent", root_agent=root_agent)
 runner = Runner(
     app=app_adk,
     session_service=session_service,
@@ -56,31 +50,26 @@ runner = Runner(
 
 app = FastAPI(title="Insta Framer API")
 
-# Allow requests from the SvelteKit frontend (usually running on port 5173)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "*"], # Added * for easier testing as PWA
+    # SvelteKit dev runs on 5173. * added for PWA testing
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-from fastapi.responses import FileResponse
-import glob
 
-# Serve artifacts from either the root uploads folder or the nested FileArtifactService structure
 @app.get("/api/artifacts/{artifact_id}")
 async def get_artifact(artifact_id: str):
-    # Check root upload directory (user uploads)
     root_path = os.path.join("uploads", artifact_id)
     if os.path.exists(root_path):
         return FileResponse(root_path)
 
-    # Check FileArtifactService directory structure (agent generated artifacts)
+    # Search FileArtifactService layout for agent-generated artifacts
     search_pattern = os.path.join("uploads", "users", "*", "sessions", "*", "artifacts", artifact_id, "versions", "*", artifact_id)
     matches = glob.glob(search_pattern)
     if not matches:
-        # Fallback for paths with different version numbers or extensions
         search_pattern = os.path.join("uploads", "users", "*", "sessions", "*", "artifacts", artifact_id, "versions", "*", "*")
         matches = glob.glob(search_pattern)
 
@@ -89,18 +78,18 @@ async def get_artifact(artifact_id: str):
         
     raise HTTPException(status_code=404, detail="Artifact not found")
 
+
 class ChatRequest(BaseModel):
     message: str
-    session_id: Optional[str] = "default-session"
+    session_id: str = "default-session"
 
 class ChatResponse(BaseModel):
     response: str
 
+
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_endpoint(request: ChatRequest):
-    """Send a message to the agent."""
     try:
-        # Ensure session exists before running
         session = await session_service.get_session(
             app_name=app_adk.name,
             user_id="default_user",
@@ -113,13 +102,33 @@ async def chat_endpoint(request: ChatRequest):
                 session_id=request.session_id
             )
 
-        # Create a new message object
-        new_message = Content(
-            role='user',
-            parts=[Part(text=request.message)]
-        )
+        message_text = request.message
+        file_urls = re.findall(r'file://([^\s\n]+)', message_text)
         
-        # Run the agent via the runner
+        # Strip injected frontend IDs to prevent conflicting artifact IDs when LLM parses inline_data
+        message_text = re.sub(r'\[Uploaded Image\] artifact_id: file://[^\s\n]+', '', message_text).strip()
+        
+        parts = []
+        if message_text:
+            parts.append(Part(text=message_text))
+            
+        for path in file_urls:
+            if not os.path.exists(path):
+                continue
+            
+            try:
+                with open(path, 'rb') as f:
+                    file_bytes = f.read()
+                mime_type, _ = mimetypes.guess_type(path)
+                parts.append(Part(inline_data=Blob(data=file_bytes, mime_type=mime_type or "image/jpeg")))
+            except Exception as e:
+                print(f"Failed to load image from {path}: {e}")
+
+        if not parts:
+            parts.append(Part(text=" "))
+
+        new_message = Content(role='user', parts=parts)
+        
         final_text = ""
         async for event in runner.run_async(
             user_id="default_user",
@@ -131,13 +140,15 @@ async def chat_endpoint(request: ChatRequest):
                     if part.text:
                         final_text += part.text
         
-        # Fallback if no text was found (though unlikely for a successful run)
+        # Extremely unlikely fallback, ensures a valid return per response_model
         if not final_text:
             final_text = "The agent did not return a text response."
             
         return ChatResponse(response=final_text)
+
     except Exception as e:
         error_msg = str(e)
+        # Using simple substring checks to surface friendly quota errors vs opaque tracebacks
         if "429" in error_msg or "RESOURCE_EXHAUSTED" in error_msg or "quota" in error_msg.lower():
             raise HTTPException(
                 status_code=429, 
@@ -145,12 +156,9 @@ async def chat_endpoint(request: ChatRequest):
             )
         raise HTTPException(status_code=500, detail=error_msg)
 
+
 @app.post("/api/upload")
-async def upload_images(files: List[UploadFile] = File(...)):
-    """
-    Upload images to the backend. The images will be processed and returned as artifact IDs.
-    The frontend can then include these IDs in the next chat message.
-    """
+async def upload_images(files: list[UploadFile] = File(...)):
     results = []
     messages = []
     
@@ -160,7 +168,6 @@ async def upload_images(files: List[UploadFile] = File(...)):
             
         try:
             contents = await file.read()
-            import hashlib
             digest = hashlib.sha256(file.filename.encode() + contents).hexdigest()[:16]
             ext = file.filename.split('.')[-1] if '.' in file.filename else file.content_type.split('/')[-1]
             artifact_id = f"usr_img_{digest}.{ext}"

@@ -19,6 +19,8 @@
   import { onMount, tick, onDestroy } from "svelte";
   import { fade, fly, scale } from "svelte/transition";
   import { backOut } from "svelte/easing";
+  import { marked } from "marked";
+  import DOMPurify from "isomorphic-dompurify";
 
   type Message = {
     id: string;
@@ -62,7 +64,7 @@
   ]);
 
   // DOM Refs
-  let fileInputRef: HTMLInputElement;
+  let fileInputRef: HTMLInputElement | null = $state(null);
   let chatScrollRef: HTMLElement | null = $state(null);
   let workspaceContainerRef: HTMLDivElement;
 
@@ -306,30 +308,38 @@
       const newFramedImages: FramedImage[] = [];
       let cleanedResponse = rawResponse;
 
-      if (rawResponse.includes("artifact_id:")) {
-        const artifactMatches = [
-          ...rawResponse.matchAll(
-            /artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g,
-          ),
-        ];
+      // Extract artifacts based on "artifact_id: <id>"
+      const artifactMatches = [
+        ...rawResponse.matchAll(
+          /artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g,
+        ),
+      ];
 
-        for (const match of artifactMatches) {
-          const filename =
-            match[1].replace("file://", "").split("/").pop() || "";
-          if (filename) {
-            newFramedImages.push({
-              id: `framed-${Date.now()}-${filename}`,
-              url: `${API_BASE_URL}/artifacts/${filename}`,
-              label: filename,
-            });
-          }
+      // Extract artifacts based on markdown syntax "![alt](<id>)"
+      const markdownMatches = [
+        ...rawResponse.matchAll(
+          /!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g,
+        ),
+      ];
+
+      const allMatches = [...artifactMatches, ...markdownMatches];
+
+      for (const match of allMatches) {
+        const filename = match[1].replace("file://", "").split("/").pop() || "";
+        if (filename && !newFramedImages.some(img => img.label === filename)) {
+          newFramedImages.push({
+            id: `framed-${Date.now()}-${filename}`,
+            url: `${API_BASE_URL}/artifacts/${filename}`,
+            label: filename,
+          });
         }
-
-        // Remove artifact_id from the text we show the user
-        cleanedResponse = rawResponse
-          .replace(/artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g, "")
-          .trim();
       }
+
+      // Remove artifact_id and markdown image references from the text we show the user
+      cleanedResponse = rawResponse
+        .replace(/artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g, "")
+        .replace(/!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g, "")
+        .trim();
 
       framedImages = newFramedImages;
 
@@ -390,33 +400,39 @@
 
       const chatData = await chatResp.json();
       let rawResponse = chatData.response;
+      const newFramedImages: FramedImage[] = [];
       let cleanedResponse = rawResponse;
 
-      const newFramedImages: FramedImage[] = [];
-
       // Check for new artifacts in the chat reply
-      if (rawResponse.includes("artifact_id:")) {
-        const artifactMatches = [
-          ...rawResponse.matchAll(
-            /artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g,
-          ),
-        ];
+      const artifactMatches = [
+        ...rawResponse.matchAll(
+          /artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g,
+        ),
+      ];
 
-        for (const match of artifactMatches) {
-          const filename =
-            match[1].replace("file://", "").split("/").pop() || "";
-          if (filename) {
-            newFramedImages.push({
-              id: `framed-${Date.now()}-${filename}`,
-              url: `${API_BASE_URL}/artifacts/${filename}`,
-              label: filename,
-            });
-          }
+      const markdownMatches = [
+        ...rawResponse.matchAll(
+          /!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g,
+        ),
+      ];
+
+      const allMatches = [...artifactMatches, ...markdownMatches];
+
+      for (const match of allMatches) {
+        const filename = match[1].replace("file://", "").split("/").pop() || "";
+        if (filename && !newFramedImages.some(img => img.label === filename)) {
+          newFramedImages.push({
+            id: `framed-${Date.now()}-${filename}`,
+            url: `${API_BASE_URL}/artifacts/${filename}`,
+            label: filename,
+          });
         }
-        cleanedResponse = rawResponse
-          .replace(/artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g, "")
-          .trim();
       }
+
+      cleanedResponse = rawResponse
+        .replace(/artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g, "")
+        .replace(/!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g, "")
+        .trim();
 
       if (newFramedImages.length > 0) {
         // Add to existing, or replace depending on what user wants. For now let's prepend.
@@ -604,8 +620,8 @@
                 ondragover={handleDragOver}
                 ondragleave={handleDragLeave}
                 ondrop={handleDrop}
-                onclick={() => fileInputRef.click()}
-                onkeydown={(e) => e.key === "Enter" && fileInputRef.click()}
+                onclick={() => fileInputRef?.click()}
+                onkeydown={(e) => e.key === "Enter" && fileInputRef?.click()}
                 role="button"
                 tabindex="0"
                 class="relative w-full max-w-lg aspect-[4/3] rounded-3xl cursor-pointer flex flex-col items-center justify-center gap-5 transition-all duration-500 shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_4px_24px_rgba(0,0,0,0.03)] hover:shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_8px_40px_rgba(0,0,0,0.06)] {isDragging
@@ -901,14 +917,16 @@
           </Button>
 
           <div class="flex items-center gap-3">
-            <button
-              onclick={handleGenerateCaption}
-              disabled={isProcessing}
-              class="relative flex items-center gap-2 px-4 py-2 text-[13px] font-medium tracking-[-0.02em] text-[#1D1D1F] transition-all duration-300 hover:text-[#FF6B4A] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              <MessageCircle class="h-3.5 w-3.5" />
-              <span>Generate Caption</span>
-            </button>
+            {#if framedImages.length > 0}
+              <button
+                onclick={handleGenerateCaption}
+                disabled={isProcessing}
+                class="relative flex items-center gap-2 px-4 py-2 text-[13px] font-medium tracking-[-0.02em] text-[#1D1D1F] transition-all duration-300 hover:text-[#FF6B4A] active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <MessageCircle class="h-3.5 w-3.5" />
+                <span>Generate Caption</span>
+              </button>
+            {/if}
             <button
               onclick={handleAnalyze}
               disabled={isProcessing}
@@ -1111,10 +1129,15 @@
                 <div
                   class="px-4 py-2.5 text-[14px] leading-relaxed shadow-sm {msg.role ===
                   'assistant'
-                    ? 'bg-white border border-black/[0.03] text-[#1D1D1F] rounded-2xl rounded-tl-md'
-                    : 'bg-[#007AFF] text-white rounded-2xl rounded-tr-md'}"
+                    ? 'bg-white border border-black/[0.03] text-[#1D1D1F] rounded-2xl rounded-tl-md markdown-content'
+                    : 'bg-[#007AFF] text-white rounded-2xl rounded-tr-md whitespace-pre-wrap'}"
                 >
-                  <p class="whitespace-pre-wrap">{msg.content}</p>
+                  {#if msg.role === 'assistant'}
+                    <!-- eslint-disable-next-line svelte/no-at-html-tags -->
+                    {@html DOMPurify.sanitize(marked.parse(msg.content) as string)}
+                  {:else}
+                    {msg.content}
+                  {/if}
                 </div>
                 {#if isLastOfSender}
                   <span class="text-[10px] text-[#86868B] px-1 font-medium"
@@ -1248,5 +1271,55 @@
   }
   .animate-breathe {
     animation: breathe 3s ease-in-out infinite;
+  }
+
+  /* Markdown Content Styles */
+  :global(.markdown-content p) {
+    margin-bottom: 0.5em;
+  }
+  :global(.markdown-content p:last-child) {
+    margin-bottom: 0;
+  }
+  :global(.markdown-content strong) {
+    font-weight: 600;
+  }
+  :global(.markdown-content em) {
+    font-style: italic;
+  }
+  :global(.markdown-content ul) {
+    list-style-type: disc;
+    padding-left: 1.25em;
+    margin-bottom: 0.5em;
+  }
+  :global(.markdown-content ol) {
+    list-style-type: decimal;
+    padding-left: 1.25em;
+    margin-bottom: 0.5em;
+  }
+  :global(.markdown-content ul:last-child),
+  :global(.markdown-content ol:last-child) {
+    margin-bottom: 0;
+  }
+  :global(.markdown-content li) {
+    margin-bottom: 0.25em;
+  }
+  :global(.markdown-content code) {
+    background-color: rgba(0, 0, 0, 0.05);
+    padding: 0.1em 0.3em;
+    border-radius: 0.25em;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 0.9em;
+  }
+  :global(.markdown-content pre) {
+    background-color: rgba(0, 0, 0, 0.05);
+    padding: 0.75em;
+    border-radius: 0.5em;
+    overflow-x: auto;
+    margin-bottom: 0.5em;
+  }
+  :global(.markdown-content pre code) {
+    background-color: transparent;
+    padding: 0;
+    font-size: 1em;
   }
 </style>
