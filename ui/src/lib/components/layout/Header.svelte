@@ -1,0 +1,55 @@
+<script lang="ts">
+  import { MessageCircle } from "lucide-svelte";
+  import { Button } from "$lib/components/ui/button/index.js";
+  import { appState } from "$lib/state.svelte.js";
+</script>
+
+<header class="sticky top-0 z-30 glass-heavy shadow-[0_1px_0_rgba(0,0,0,0.03),0_4px_16px_rgba(0,0,0,0.02)] shrink-0">
+  <div class="flex items-center justify-between px-5 py-3 lg:px-8 lg:py-3.5">
+    <div class="flex items-center gap-3">
+      <div class="relative h-8 w-8 rounded-[10px] bg-[#1D1D1F] flex items-center justify-center shadow-[0_2px_8px_rgba(0,0,0,0.1),0_1px_2px_rgba(0,0,0,0.06)]">
+        <svg viewBox="0 0 24 24" fill="none" class="h-[18px] w-[18px] text-white" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="3" />
+          <path d="M3 9h18" />
+          <path d="M9 3v18" />
+        </svg>
+      </div>
+      <div>
+        <h1 class="text-[14px] font-semibold tracking-[-0.03em] text-[#1D1D1F]">Insta Framer</h1>
+        <p class="text-[10px] text-[#86868B] font-medium tracking-[0.02em]">AI Creative Assistant</p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2">
+      <div class="hidden md:flex items-center gap-1.5">
+        {#if appState.uploadedImages.length > 0}
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-medium text-[#86868B] bg-black/[0.04]">
+            {appState.uploadedImages.length} uploaded
+          </span>
+        {/if}
+        {#if appState.framedImages.length > 0}
+          <span class="px-2.5 py-1 rounded-full text-[11px] font-medium text-white bg-[#FF6B4A]">
+            {appState.framedImages.length} framed
+          </span>
+        {/if}
+      </div>
+
+      {#if appState.uploadedImages.length > 0 || appState.framedImages.length > 0}
+        <div class="hidden md:block h-4 w-px bg-black/[0.08]"></div>
+      {/if}
+
+      <Button
+        variant="ghost"
+        size="sm"
+        onclick={() => appState.toggleChat()}
+        class="h-8 gap-1.5 rounded-full px-3 text-[13px] font-medium transition-all duration-200 {appState.chatOpen
+          ? 'bg-[#1D1D1F] text-white hover:bg-black/90 hover:text-white'
+          : 'text-[#86868B] hover:text-[#1D1D1F] hover:bg-black/[0.05]'}"
+      >
+        <MessageCircle class="h-3.5 w-3.5" />
+        <span class="hidden sm:inline">Chat</span>
+      </Button>
+    </div>
+  </div>
+  <div class="h-px bg-black/[0.03]"></div>
+</header>

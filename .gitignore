@@ -219,3 +219,4 @@ uploads/
 photos/
 
 .DS_Store
+!ui/src/lib/
