@@ -2,6 +2,7 @@
   import { MessageCircle } from "lucide-svelte";
   import { Button } from "$lib/components/ui/button/index.js";
   import { appState } from "$lib/state.svelte.js";
+  import { authState } from "$lib/auth.svelte.js";
 </script>
 
 <header class="sticky top-0 z-30 glass-heavy shadow-[0_1px_0_rgba(0,0,0,0.03),0_4px_16px_rgba(0,0,0,0.02)] shrink-0">
@@ -15,7 +16,7 @@
         </svg>
       </div>
       <div>
-        <h1 class="text-[14px] font-semibold tracking-[-0.03em] text-[#1D1D1F]">Insta Framer</h1>
+        <h1 class="text-[14px] font-semibold tracking-[-0.03em] text-[#1D1D1F]">Margy</h1>
         <p class="text-[10px] text-[#86868B] font-medium tracking-[0.02em]">AI Creative Assistant</p>
       </div>
     </div>
@@ -49,6 +50,25 @@
         <MessageCircle class="h-3.5 w-3.5" />
         <span class="hidden sm:inline">Chat</span>
       </Button>
+
+      <div class="h-4 w-px bg-black/[0.08] mx-1"></div>
+
+      {#if authState.user}
+        <button
+          class="h-8 flex items-center gap-2 pl-1 pr-3 rounded-full hover:bg-black/[0.05] transition-colors"
+          onclick={() => authState.logout()}
+          title="Sign out"
+        >
+          {#if authState.user.photoURL}
+            <img src={authState.user.photoURL} alt="Profile" class="w-6 h-6 rounded-full" />
+          {:else}
+            <div class="w-6 h-6 rounded-full bg-[#1D1D1F] flex items-center justify-center text-white text-[10px] uppercase font-medium">
+              {authState.user.email?.charAt(0) || "U"}
+            </div>
+          {/if}
+          <span class="hidden sm:inline text-[13px] font-medium text-[#1D1D1F]">Sign Out</span>
+        </button>
+      {/if}
     </div>
   </div>
   <div class="h-px bg-black/[0.03]"></div>

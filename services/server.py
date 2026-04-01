@@ -48,7 +48,7 @@ runner = Runner(
     artifact_service=artifact_service
 )
 
-app = FastAPI(title="Insta Framer API")
+app = FastAPI(title="Margy API")
 
 app.add_middleware(
     CORSMiddleware,

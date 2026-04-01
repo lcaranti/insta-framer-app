@@ -1,5 +1,6 @@
 import { tick } from "svelte";
 import type { UploadedImage, FramedImage, Message } from "./types.js";
+import { authState } from "$lib/auth.svelte.js";
 
 const API_BASE_URL = "http://localhost:8000/api";
 
@@ -82,8 +83,12 @@ export class AppState {
         formData.append("files", img.file);
       }
 
+      const token = await authState.user?.getIdToken();
+      const headers: HeadersInit = token ? { "Authorization": `Bearer ${token}` } : {};
+
       const uploadResp = await fetch(`${API_BASE_URL}/upload`, {
         method: "POST",
+        headers,
         body: formData,
       });
 
@@ -100,9 +105,12 @@ export class AppState {
       });
       this.scrollChatToBottom(chatScrollRef);
 
+      const chatHeaders: HeadersInit = { "Content-Type": "application/json" };
+      if (token) chatHeaders["Authorization"] = `Bearer ${token}`;
+
       const chatResp = await fetch(`${API_BASE_URL}/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: chatHeaders,
         body: JSON.stringify({ message: promptSuffix }),
       });
 
@@ -190,9 +198,13 @@ export class AppState {
     this.scrollChatToBottom(chatScrollRef);
 
     try {
+      const token = await authState.user?.getIdToken();
+      const headers: HeadersInit = { "Content-Type": "application/json" };
+      if (token) headers["Authorization"] = `Bearer ${token}`;
+
       const chatResp = await fetch(`${API_BASE_URL}/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({ message: userMessageStr }),
       });
 

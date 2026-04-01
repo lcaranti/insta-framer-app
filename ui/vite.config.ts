@@ -9,8 +9,8 @@ export default defineConfig({
 		sveltekit(),
 		SvelteKitPWA({
 			manifest: {
-				name: 'Insta Framer',
-				short_name: 'InstaFramer',
+				name: 'Margy',
+				short_name: 'Margy',
 				description: 'Your AI Social Media Photography Assistant',
 				theme_color: '#ffffff',
 				background_color: '#ffffff',
