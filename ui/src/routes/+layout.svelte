@@ -1,6 +1,5 @@
 <script lang="ts">
 	import "../app.css";
-	import favicon from "$lib/assets/favicon.svg";
 	import { authState } from "$lib/auth.svelte.js";
 	import Login from "$lib/components/auth/Login.svelte";
 
@@ -8,7 +7,6 @@
 </script>
 
 <svelte:head>
-	<link rel="icon" href={favicon} />
 	<title>Margy</title>
 	<meta
 		name="viewport"
