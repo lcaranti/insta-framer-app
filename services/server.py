@@ -6,11 +6,13 @@ import re
 
 import uvicorn
 import google.genai._api_client as api_client
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-
+import firebase_admin
+from firebase_admin import auth as firebase_auth
 from google.genai.types import Part, Blob, Content
 from google.adk.apps.app import App
 from google.adk.runners import Runner
@@ -50,6 +52,45 @@ runner = Runner(
 
 app = FastAPI(title="Margy API")
 
+# Initialize Firebase Admin with default credentials
+# This will automatically pick up Application Default Credentials on Cloud Run.
+# We supply the explicit `projectId` to ensure the token Audience is strictly validated
+# against the frontend's Firebase project, avoiding ADC context mismatches locally.
+if not firebase_admin._apps:
+    firebase_admin.initialize_app(options={
+        'projectId': os.environ.get('FIREBASE_PROJECT_ID', 'project-4b7a2105-304a-45be-820')
+    })
+
+security = HTTPBearer(auto_error=False)
+
+async def get_current_user(request: Request, cred: HTTPAuthorizationCredentials = Depends(security)) -> str:
+    """
+    Validates the Firebase Auth token and attaches the user UID to request.state.
+    Returns the user UID.
+    """
+    if not cred or not cred.credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid authentication credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    
+    try:
+        decoded_token = firebase_auth.verify_id_token(cred.credentials)
+        uid = decoded_token.get("uid")
+        if not uid:
+            raise ValueError("No UID found in token")
+        
+        request.state.uid = uid
+        return uid
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid authentication credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+
 app.add_middleware(
     CORSMiddleware,
     # SvelteKit dev runs on 5173. * added for PWA testing
@@ -88,17 +129,17 @@ class ChatResponse(BaseModel):
 
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat_endpoint(request: ChatRequest):
+async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_user)):
     try:
         session = await session_service.get_session(
             app_name=app_adk.name,
-            user_id="default_user",
+            user_id=uid,
             session_id=request.session_id
         )
         if not session:
             await session_service.create_session(
                 app_name=app_adk.name,
-                user_id="default_user",
+                user_id=uid,
                 session_id=request.session_id
             )
 
@@ -131,7 +172,7 @@ async def chat_endpoint(request: ChatRequest):
         
         final_text = ""
         async for event in runner.run_async(
-            user_id="default_user",
+            user_id=uid,
             session_id=request.session_id,
             new_message=new_message
         ):
@@ -158,7 +199,7 @@ async def chat_endpoint(request: ChatRequest):
 
 
 @app.post("/api/upload")
-async def upload_images(files: list[UploadFile] = File(...)):
+async def upload_images(files: list[UploadFile] = File(...), uid: str = Depends(get_current_user)):
     results = []
     messages = []
     

@@ -92,7 +92,13 @@ export class AppState {
         body: formData,
       });
 
-      if (!uploadResp.ok) throw new Error("Failed to upload files");
+      if (!uploadResp.ok) {
+        if (uploadResp.status === 401) {
+          await authState.logout();
+          throw new Error("UNAUTHORIZED");
+        }
+        throw new Error("Failed to upload files");
+      }
       const uploadData = await uploadResp.json();
       promptSuffix = uploadData.message;
 
@@ -115,6 +121,10 @@ export class AppState {
       });
 
       if (!chatResp.ok) {
+        if (chatResp.status === 401) {
+          await authState.logout();
+          throw new Error("UNAUTHORIZED");
+        }
         if (chatResp.status === 429) throw new Error("QUOTA_EXCEEDED");
         throw new Error("Failed to process images");
       }
@@ -165,13 +175,17 @@ export class AppState {
       });
     } catch (error: any) {
       console.error(error);
+      let errorMsg = "Sorry, I encountered an error communicating with the backend.";
+      if (error.message === "QUOTA_EXCEEDED") {
+        errorMsg = "⚠️ **High Demand**\nI've temporarily reached my AI limit. Please try again soon.";
+      } else if (error.message === "UNAUTHORIZED") {
+        errorMsg = "⚠️ **Session Expired**\nPlease sign in again.";
+      }
+
       this.messages.push({
         id: `err-${Date.now()}`,
         role: "assistant",
-        content:
-          error.message === "QUOTA_EXCEEDED"
-            ? "⚠️ **High Demand**\nI've temporarily reached my AI limit. Please try again soon."
-            : "Sorry, I encountered an error communicating with the backend.",
+        content: errorMsg,
         timestamp: new Date(),
       });
     } finally {
@@ -209,6 +223,10 @@ export class AppState {
       });
 
       if (!chatResp.ok) {
+        if (chatResp.status === 401) {
+          await authState.logout();
+          throw new Error("UNAUTHORIZED");
+        }
         if (chatResp.status === 429) throw new Error("QUOTA_EXCEEDED");
         throw new Error("Failed to send message");
       }
@@ -258,13 +276,17 @@ export class AppState {
       });
     } catch (error: any) {
       console.error(error);
+      let errorMsg = "Sorry, an error occurred.";
+      if (error.message === "QUOTA_EXCEEDED") {
+        errorMsg = "⚠️ **High Demand**\nPlease try again soon.";
+      } else if (error.message === "UNAUTHORIZED") {
+        errorMsg = "⚠️ **Session Expired**\nPlease sign in again.";
+      }
+
       this.messages.push({
         id: `err-${Date.now()}`,
         role: "assistant",
-        content:
-          error.message === "QUOTA_EXCEEDED"
-            ? "⚠️ **High Demand**\nPlease try again soon."
-            : "Sorry, an error occurred.",
+        content: errorMsg,
         timestamp: new Date(),
       });
     } finally {

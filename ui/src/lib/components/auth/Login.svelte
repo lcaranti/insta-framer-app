@@ -31,8 +31,7 @@
       Welcome to Margy
     </h1>
     <p class="text-[14px] text-[#86868B] mb-8 max-w-[280px]">
-      Born for white social media photo margins. Raised to be your creative
-      assistant.
+      Born for photo margins. Raised to be your creative assistant.
     </p>
 
     {#if authState.error}

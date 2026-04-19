@@ -5,3 +5,4 @@ google-cloud-aiplatform   # Optional: for Vertex AI models
 google-generativeai       # Optional: for AI Studio modelspytest
 httpx
 pytest-asyncio
+firebase-admin
