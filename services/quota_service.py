@@ -20,7 +20,7 @@ class QuotaService:
         return self._get_client().collection("usage-limits").document(uid).collection("daily").document(date_str)
 
     def check_quota(self, uid: str, check_images: bool = False, check_chats: bool = False) -> None:
-        """ 
+        """
         Validates the user's daily quota for images or chat invocations.
         Raises an HTTPException (429) if the limit is exceeded.
         """
