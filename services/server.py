@@ -3,6 +3,8 @@ import hashlib
 import mimetypes
 import os
 import re
+import io
+from PIL import Image
 
 import uvicorn
 import google.genai._api_client as api_client
@@ -20,6 +22,7 @@ from google.adk.sessions.in_memory_session_service import InMemorySessionService
 from google.adk.artifacts.file_artifact_service import FileArtifactService
 
 from services.insta_agent.agent import root_agent
+from services.quota_service import quota_service
 
 def load_env(path: str) -> None:
     if not os.path.exists(path):
@@ -130,6 +133,7 @@ class ChatResponse(BaseModel):
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_user)):
+    quota_service.check_quota(uid, check_chats=True)
     try:
         session = await session_service.get_session(
             app_name=app_adk.name,
@@ -158,10 +162,21 @@ async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_use
                 continue
             
             try:
-                with open(path, 'rb') as f:
-                    file_bytes = f.read()
-                mime_type, _ = mimetypes.guess_type(path)
-                parts.append(Part(inline_data=Blob(data=file_bytes, mime_type=mime_type or "image/jpeg")))
+                # Downscale large images before sending them to Gemini
+                # Gemini doesn't need 30MB 24MP images to analyze layout
+                with Image.open(path) as img:
+                    # .thumbnail natively preserves the exact aspect ratio!
+                    img.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+                    # Convert RGBA to RGB for JPEG compatibility
+                    if img.mode in ('RGBA', 'P'):
+                        img = img.convert('RGB')
+                    
+                    buffer = io.BytesIO()
+                    img.save(buffer, format="JPEG", quality=85)
+                    file_bytes = buffer.getvalue()
+                    mime_type = "image/jpeg"
+                
+                parts.append(Part(inline_data=Blob(data=file_bytes, mime_type=mime_type)))
             except Exception as e:
                 print(f"Failed to load image from {path}: {e}")
 
@@ -185,21 +200,34 @@ async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_use
         if not final_text:
             final_text = "The agent did not return a text response."
             
+        quota_service.increment_quota(uid, chat_count=1)
+        
         return ChatResponse(response=final_text)
 
     except Exception as e:
         error_msg = str(e)
-        # Using simple substring checks to surface friendly quota errors vs opaque tracebacks
         if "429" in error_msg or "RESOURCE_EXHAUSTED" in error_msg or "quota" in error_msg.lower():
             raise HTTPException(
                 status_code=429, 
                 detail="Our AI model quota has been temporarily exceeded. Please wait a moment and try again."
+            )
+        if "503" in error_msg or "UNAVAILABLE" in error_msg:
+            raise HTTPException(
+                status_code=503, 
+                detail="The AI model is experiencing a temporary spike in high demand and is unavailable. Please try again."
+            )
+        if "size exceeds" in error_msg.lower() or "too large" in error_msg.lower() or "400" in error_msg:
+            raise HTTPException(
+                status_code=413, # Payload too large
+                detail="The requested image payload is too large. Please resize photos before processing."
             )
         raise HTTPException(status_code=500, detail=error_msg)
 
 
 @app.post("/api/upload")
 async def upload_images(files: list[UploadFile] = File(...), uid: str = Depends(get_current_user)):
+    quota_service.check_quota(uid, check_images=True)
+    
     results = []
     messages = []
     
@@ -230,6 +258,9 @@ async def upload_images(files: list[UploadFile] = File(...), uid: str = Depends(
             
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
+
+    if results:
+        quota_service.increment_quota(uid, image_count=len(results))
 
     return {
         "results": results,
