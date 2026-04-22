@@ -76,6 +76,18 @@
 
 {#if appState.uploadedImages.length === 0}
   <div class="flex flex-col items-center justify-center flex-1 p-6 lg:p-12 mb-8">
+    <div class="flex items-center gap-3 mb-6">
+      <span class="font-serif text-[13px] italic text-[#86868B]">01</span>
+      <span class="h-px w-8 bg-[#1D1D1F]/20"></span>
+      <span class="text-[10px] uppercase tracking-[0.24em] text-[#86868B] font-medium">Begin</span>
+    </div>
+    <h2 class="font-serif text-[38px] sm:text-[46px] leading-[1] tracking-[-0.02em] text-[#1D1D1F] text-center max-w-lg mb-3 text-balance">
+      Bring your <span class="italic text-[#FF6B4A]">photos</span> in.
+    </h2>
+    <p class="text-[14px] text-[#86868B] text-center max-w-sm mb-8 leading-relaxed tracking-[-0.01em]">
+      Drop a few images below and Margy will help you frame, caption, and compose them with care.
+    </p>
+
     <div
       ondragover={handleDragOver}
       ondragleave={handleDragLeave}
@@ -84,11 +96,14 @@
       onkeydown={(e) => e.key === "Enter" && fileInputRef?.click()}
       role="button"
       tabindex="0"
-      class="relative w-full max-w-lg aspect-[4/3] rounded-3xl cursor-pointer flex flex-col items-center justify-center gap-5 transition-all duration-500 shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_4px_24px_rgba(0,0,0,0.03)] hover:shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_8px_40px_rgba(0,0,0,0.06)] {isDragging
-        ? 'bg-[#FF6B4A]/[0.03] scale-[1.01]'
+      class="relative w-full max-w-lg aspect-[4/3] rounded-3xl cursor-pointer flex flex-col items-center justify-center gap-5 transition-all duration-500 overflow-hidden shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_4px_24px_rgba(0,0,0,0.03)] hover:shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_8px_40px_rgba(0,0,0,0.06)] {isDragging
+        ? 'bg-[#FF6B4A]/[0.04] scale-[1.01]'
         : 'bg-white/60 backdrop-blur-xl'}"
-      style="border: {isDragging ? '1.5px dashed rgba(255, 107, 74, 0.3)' : '1.5px dashed rgba(0, 0, 0, 0.06)'}"
+      style="border: {isDragging ? '1.5px dashed rgba(255, 107, 74, 0.4)' : '1.5px dashed rgba(0, 0, 0, 0.08)'}"
     >
+      <!-- subtle inner aurora whisper -->
+      <div class="pointer-events-none absolute -top-24 -right-24 w-64 h-64 rounded-full bg-[#FF6B4A]/[0.06] blur-3xl transition-opacity duration-500 {isDragging ? 'opacity-100' : 'opacity-60'}"></div>
+
       <input
         bind:this={fileInputRef}
         type="file"
@@ -99,7 +114,7 @@
         aria-label="Upload images"
       />
 
-      <div class="h-14 w-14 rounded-2xl flex items-center justify-center transition-all duration-500 {isDragging ? 'bg-[#FF6B4A]/10 text-[#FF6B4A] scale-110' : 'bg-black/[0.03] text-[#86868B]'}">
+      <div class="relative h-14 w-14 rounded-2xl flex items-center justify-center transition-all duration-500 {isDragging ? 'bg-[#FF6B4A]/10 text-[#FF6B4A] scale-110' : 'bg-black/[0.03] text-[#86868B]'}">
         {#if appState.isUploading}
           <Loader2 class="h-6 w-6 animate-spin" />
         {:else}
@@ -115,17 +130,21 @@
         <p class="text-[15px] font-medium text-[#1D1D1F] tracking-[-0.02em]">
           {isDragging ? "Release to upload" : "Drop images or click to browse"}
         </p>
-        <p class="text-[13px] text-[#86868B] mt-1.5 tracking-[-0.01em]">
-          PNG, JPG, WEBP up to 10MB
+        <p class="text-[12px] text-[#86868B] mt-2 tracking-[0.12em] uppercase font-medium">
+          PNG &middot; JPG &middot; WEBP &middot; up to 10MB
         </p>
       </div>
     </div>
   </div>
 {:else}
-  <div class="flex items-center justify-between mb-3">
-    <h2 class="text-[13px] font-medium text-[#86868B] tracking-[-0.01em]">
-      Uploads ({appState.uploadedImages.length})
-    </h2>
+  <div class="flex items-center justify-between mb-4">
+    <div class="flex items-center gap-3">
+      <span class="font-serif text-[12px] italic text-[#86868B]">01</span>
+      <span class="h-px w-6 bg-[#1D1D1F]/15"></span>
+      <h2 class="text-[10px] font-medium text-[#86868B] uppercase tracking-[0.22em]">
+        Uploads &mdash; {appState.uploadedImages.length}
+      </h2>
+    </div>
     <Button
       variant="ghost"
       size="sm"

@@ -21,7 +21,7 @@
 <div class="flex flex-col h-full bg-transparent">
   <div class="flex items-center justify-between px-5 py-3.5 bg-white/30 backdrop-blur-md shrink-0">
     <div class="flex items-center gap-2.5">
-      <div class="h-7 w-7 rounded-sm bg-[#1D1D1F] flex items-center justify-center shadow-sm">
+      <div class="relative h-7 w-7 rounded-[9px] bg-[#1D1D1F] flex items-center justify-center shadow-[0_2px_8px_rgba(0,0,0,0.12)]">
         <svg viewBox="0 0 24 24" fill="none" class="h-3.5 w-3.5 text-white" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 8V4H8" />
           <rect width="16" height="12" x="4" y="8" rx="2" />
@@ -30,15 +30,16 @@
           <path d="M15 13v2" />
           <path d="M9 13v2" />
         </svg>
+        <span class="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-[#FF6B4A] ring-2 ring-white/80"></span>
       </div>
-      <div>
-        <p class="text-[13px] font-semibold text-[#1D1D1F] tracking-[-0.02em]">
-          Assistant
+      <div class="flex flex-col leading-none">
+        <p class="font-serif text-[17px] text-[#1D1D1F] tracking-[-0.01em] leading-none">
+          Margy<span class="italic text-[#FF6B4A]">.</span>
         </p>
-        <div class="flex items-center gap-1.5">
-          <div class="h-1.5 w-1.5 rounded-full bg-green-500 shadow-[0_0_8px_rgba(34,197,94,0.5)]"></div>
-          <p class="text-[10px] text-[#86868B] font-medium uppercase tracking-widest">
-            Online
+        <div class="flex items-center gap-1.5 mt-1">
+          <div class="h-1 w-1 rounded-full bg-green-500 shadow-[0_0_6px_rgba(34,197,94,0.6)]"></div>
+          <p class="text-[9px] text-[#86868B] font-medium uppercase tracking-[0.22em]">
+            Always listening
           </p>
         </div>
       </div>
@@ -72,8 +73,8 @@
             <div class="flex flex-col gap-1 {msg.role === 'user' ? 'items-end' : 'items-start'} max-w-[88%]">
               <div
                 class="px-4 py-2.5 text-[14px] leading-relaxed shadow-sm {msg.role === 'assistant'
-                  ? 'bg-white border border-black/[0.03] text-[#1D1D1F] rounded-2xl rounded-tl-md markdown-content'
-                  : 'bg-[#007AFF] text-white rounded-2xl rounded-tr-md whitespace-pre-wrap'}"
+                  ? 'bg-white border border-black/[0.04] text-[#1D1D1F] rounded-2xl rounded-tl-md markdown-content'
+                  : 'bg-[#1D1D1F] text-white rounded-2xl rounded-tr-md whitespace-pre-wrap shadow-[0_1px_0_rgba(255,255,255,0.08)_inset,0_2px_8px_rgba(0,0,0,0.12)]'}"
               >
                 {#if msg.role === 'assistant'}
                   <!-- eslint-disable-next-line svelte/no-at-html-tags -->
@@ -125,9 +126,13 @@
         {/if}
       </Button>
     </div>
-    <p class="text-[9px] text-[#86868B]/60 text-center mt-2 font-medium tracking-widest uppercase pb-safe">
-      Powered by Gemini X V0
-    </p>
+    <div class="flex items-center justify-center gap-2 mt-2 pb-safe">
+      <span class="h-px w-6 bg-[#86868B]/20"></span>
+      <p class="text-[9px] text-[#86868B]/70 font-medium tracking-[0.24em] uppercase">
+        Powered by Gemini <span class="font-serif normal-case tracking-normal italic text-[10px]">&times;</span> V0
+      </p>
+      <span class="h-px w-6 bg-[#86868B]/20"></span>
+    </div>
   </div>
 </div>
 

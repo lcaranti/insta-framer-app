@@ -55,7 +55,8 @@ const config = {
                 sm: "calc(var(--radius) - 4px)"
             },
             fontFamily: {
-                sans: ["Inter", ...fontFamily.sans]
+                sans: ["Inter", ...fontFamily.sans],
+                serif: ["'Instrument Serif'", ...fontFamily.serif]
             }
         }
     },

@@ -47,21 +47,24 @@
 </script>
 
 {#if appState.isProcessing || appState.framedImages.length > 0}
-  <div class="flex items-center gap-2.5 mb-3.5">
-    <div class="h-1.5 w-1.5 rounded-full bg-[#FF6B4A] animate-breathe"></div>
-    <h2 class="text-[13px] font-medium text-[#86868B] tracking-[-0.01em]">
-      Results ({appState.framedImages.length})
+  <div class="flex items-center gap-3 mb-4">
+    <span class="font-serif text-[12px] italic text-[#86868B]">02</span>
+    <span class="h-px w-6 bg-[#1D1D1F]/15"></span>
+    <div class="h-1.5 w-1.5 rounded-full bg-[#FF6B4A] animate-breathe shadow-[0_0_8px_rgba(255,107,74,0.5)]"></div>
+    <h2 class="text-[10px] font-medium text-[#86868B] uppercase tracking-[0.22em]">
+      Framed &mdash; {appState.framedImages.length}
     </h2>
   </div>
 {/if}
 
 {#if appState.isProcessing}
-  <div class="mb-5 flex items-center gap-3 rounded-2xl bg-white/60 backdrop-blur-xl px-5 py-4 shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.03)]">
-    <div class="relative h-4 w-4">
-      <div class="absolute inset-0 h-4 w-4 rounded-full border-[1.5px] border-black/10 border-t-black animate-spin"></div>
+  <div class="mb-5 flex items-center gap-3.5 rounded-2xl bg-white/60 backdrop-blur-xl px-5 py-4 shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.03)]">
+    <div class="relative h-4 w-4 shrink-0">
+      <div class="absolute inset-0 h-4 w-4 rounded-full border-[1.5px] border-black/10 border-t-[#FF6B4A] animate-spin"></div>
     </div>
     <p class="text-[13px] font-medium text-[#1D1D1F] tracking-[-0.01em]">
-      Analyzing and framing your images...
+      <span class="font-serif italic text-[#86868B] mr-1">in progress &mdash;</span>
+      Analyzing and framing your images
     </p>
   </div>
 
@@ -129,12 +132,14 @@
 {/if}
 
 {#if appState.uploadedImages.length > 0 && appState.framedImages.length === 0 && !appState.isProcessing}
-  <div class="flex items-center justify-center p-8 mt-4">
-    <div class="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[13px] font-medium text-[#86868B] bg-black/[0.03] animate-float shadow-sm border border-black/[0.05]">
+  <div class="flex flex-col items-center justify-center p-8 mt-4 gap-3">
+    <div class="inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-[12px] font-medium text-[#86868B] bg-white/50 backdrop-blur-xl animate-float shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_4px_16px_rgba(0,0,0,0.04)] border border-white/60">
       <svg viewBox="0 0 24 24" fill="none" class="h-3.5 w-3.5 text-[#FF6B4A]" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
         <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z" />
       </svg>
-      Click "Analyze & Frame" to generate frames
+      <span class="font-serif italic text-[13px] text-[#1D1D1F]">ready</span>
+      <span class="h-3 w-px bg-[#1D1D1F]/15"></span>
+      <span>Tap "Analyze &amp; Frame" to continue</span>
     </div>
   </div>
 {/if}

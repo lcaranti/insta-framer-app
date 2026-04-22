@@ -15,21 +15,23 @@
           <path d="M9 3v18" />
         </svg>
       </div>
-      <div>
-        <h1 class="text-[14px] font-semibold tracking-[-0.03em] text-[#1D1D1F]">Margy</h1>
-        <p class="text-[10px] text-[#86868B] font-medium tracking-[0.02em]">AI Creative Assistant</p>
+      <div class="flex flex-col leading-none">
+        <h1 class="font-serif text-[20px] tracking-[-0.01em] text-[#1D1D1F] leading-none">Margy<span class="text-[#FF6B4A]">.</span></h1>
+        <p class="text-[9px] text-[#86868B] font-medium uppercase tracking-[0.22em] mt-1">Creative Assistant</p>
       </div>
     </div>
 
     <div class="flex items-center gap-2">
       <div class="hidden md:flex items-center gap-1.5">
         {#if appState.uploadedImages.length > 0}
-          <span class="px-2.5 py-1 rounded-full text-[11px] font-medium text-[#86868B] bg-black/[0.04]">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium text-[#86868B] bg-black/[0.035] border border-black/[0.04]">
+            <span class="h-1 w-1 rounded-full bg-[#86868B]/50"></span>
             {appState.uploadedImages.length} uploaded
           </span>
         {/if}
         {#if appState.framedImages.length > 0}
-          <span class="px-2.5 py-1 rounded-full text-[11px] font-medium text-white bg-[#FF6B4A]">
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium text-white bg-[#FF6B4A] shadow-[0_1px_0_rgba(255,255,255,0.2)_inset,0_2px_6px_rgba(255,107,74,0.3)]">
+            <span class="h-1 w-1 rounded-full bg-white/80"></span>
             {appState.framedImages.length} framed
           </span>
         {/if}
@@ -60,9 +62,9 @@
           title="Sign out"
         >
           {#if authState.user.photoURL}
-            <img src={authState.user.photoURL} alt="Profile" class="w-6 h-6 rounded-full" />
+            <img src={authState.user.photoURL} alt="Profile" class="w-6 h-6 rounded-full ring-1 ring-black/[0.06]" />
           {:else}
-            <div class="w-6 h-6 rounded-full bg-[#1D1D1F] flex items-center justify-center text-white text-[10px] uppercase font-medium">
+            <div class="w-6 h-6 rounded-full bg-[#1D1D1F] flex items-center justify-center text-white text-[10px] uppercase font-medium ring-1 ring-black/[0.06]">
               {authState.user.email?.charAt(0) || "U"}
             </div>
           {/if}
@@ -71,5 +73,5 @@
       {/if}
     </div>
   </div>
-  <div class="h-px bg-black/[0.03]"></div>
+  <div class="h-px bg-gradient-to-r from-transparent via-black/[0.06] to-transparent"></div>
 </header>
