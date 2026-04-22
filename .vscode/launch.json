@@ -15,7 +15,7 @@
                 "--port",
                 "8000"
             ],
-            "envFile": "${workspaceFolder}/services/insta_agent/.env",
+            "envFile": "${workspaceFolder}/services/.env",
             "console": "integratedTerminal",
             "justMyCode": true,
             "cwd": "${workspaceFolder}"
@@ -38,7 +38,7 @@
             "request": "launch",
             "python": "${workspaceFolder}/services/venv/bin/python",
             "program": "${workspaceFolder}/services/venv/bin/adk",
-            "envFile": "${workspaceFolder}/services/insta_agent/.env",
+            "envFile": "${workspaceFolder}/services/.env",
             "console": "integratedTerminal",
             "justMyCode": true,
             "cwd": "${workspaceFolder}/services",

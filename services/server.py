@@ -34,7 +34,7 @@ def load_env(path: str) -> None:
                 key, value = line.split("=", 1)
                 os.environ[key.strip()] = value.strip()
 
-load_env("services/insta_agent/.env")
+load_env("services/.env")
 
 # Addresses AttributeError: 'BaseApiClient' object has no attribute '_aiohttp_session' when shutting down
 original_aclose = api_client.BaseApiClient.aclose
