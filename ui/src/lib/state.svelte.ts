@@ -1,6 +1,7 @@
 import { tick } from "svelte";
 import type { UploadedImage, FramedImage, Message } from "./types.js";
 import { authState } from "$lib/auth.svelte.js";
+import { downscaleImageForUpload } from "$lib/appUtils.js";
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ||
@@ -83,15 +84,18 @@ export class AppState {
   }
 
   private async ensureOk(resp: Response, fallbackMessage: string): Promise<void> {
-    if (resp.ok) return;
-    if (resp.status === 401) {
-      await authState.logout();
-      throw new Error("UNAUTHORIZED");
+    if (!resp.ok) {
+      if (resp.status === 401) {
+        await authState.logout();
+        throw new Error("UNAUTHORIZED");
+      } else if (resp.status === 413) {
+        throw new Error("PAYLOAD_TOO_LARGE");
+      } else if (resp.status === 429) {
+        throw new Error("QUOTA_EXCEEDED");
+      } else {
+        throw new Error(fallbackMessage);
+      }
     }
-    if (resp.status === 429) {
-      throw new Error("QUOTA_EXCEEDED");
-    }
-    throw new Error(fallbackMessage);
   }
 
   private parseFramedResponse(rawResponse: string): {
@@ -125,75 +129,96 @@ export class AppState {
 
   private formatErrorMessage(error: unknown, defaultText: string, quotaText: string): string {
     const code = error instanceof Error ? error.message : "";
-    if (code === "QUOTA_EXCEEDED") return quotaText;
-    if (code === "UNAUTHORIZED") return "⚠️ **Session Expired**\nPlease sign in again.";
-    return defaultText;
+    let message = defaultText;
+    if (code === "QUOTA_EXCEEDED") {
+      message = quotaText;
+    } else if (code === "PAYLOAD_TOO_LARGE") {
+      message = "⚠️ **Image Too Large**\nOne of your photos exceeded the upload size limit. Please try a smaller file.";
+    } else if (code === "UNAUTHORIZED") {
+      message = "⚠️ **Session Expired**\nPlease sign in again.";
+    }
+    return message;
   }
 
   async handleAnalyze(chatScrollRef: HTMLElement | null) {
-    if (this.uploadedImages.length === 0 || this.isProcessing) return;
+    if (this.uploadedImages.length > 0 && !this.isProcessing) {
+      this.isProcessing = true;
+      this.framedImages = [];
 
-    this.isProcessing = true;
-    this.framedImages = [];
+      try {
+        const uploadTags: string[] = [];
+        const authHeaders = await this.getAuthHeaders();
 
-    try {
-      const formData = new FormData();
-      for (const img of this.uploadedImages) {
-        formData.append("files", img.file);
-      }
+        // Upload one downscaled image per request so multi-photo batches stay well
+        // under Firebase Hosting / Cloud Run's 32 MiB per-request body limit.
+        for (const img of this.uploadedImages) {
+          const preparedFile = await downscaleImageForUpload(img.file);
+          const formData = new FormData();
+          formData.append("files", preparedFile);
 
-      const uploadResp = await fetch(`${API_BASE_URL}/upload`, {
-        method: "POST",
-        headers: await this.getAuthHeaders(),
-        body: formData,
-      });
-      await this.ensureOk(uploadResp, "Failed to upload files");
-      const uploadData = await uploadResp.json();
+          const uploadResp = await fetch(`${API_BASE_URL}/upload`, {
+            method: "POST",
+            headers: authHeaders,
+            body: formData,
+          });
+          await this.ensureOk(uploadResp, "Failed to upload files");
+          const uploadData = await uploadResp.json();
+          for (const item of uploadData.results || []) {
+            if (item?.artifact_id) {
+              uploadTags.push(`[Uploaded Image] artifact_id: ${item.artifact_id}`);
+            }
+          }
+        }
 
-      this.messages.push({
-        id: `sys-${Date.now()}`,
-        role: "user",
-        content: `Analyzing ${this.uploadedImages.length} image(s)...`,
-        timestamp: new Date(),
-      });
-      this.scrollChatToBottom(chatScrollRef);
+        const chatMessage =
+          "Please include this exact text in your message to use the images:\n" +
+          uploadTags.join("\n");
 
-      const chatResp = await fetch(`${API_BASE_URL}/chat`, {
-        method: "POST",
-        headers: await this.getAuthHeaders(true),
-        body: JSON.stringify({ message: uploadData.message }),
-      });
-      await this.ensureOk(chatResp, "Failed to process images");
+        this.messages.push({
+          id: `sys-${Date.now()}`,
+          role: "user",
+          content: `Analyzing ${this.uploadedImages.length} image(s)...`,
+          timestamp: new Date(),
+        });
+        this.scrollChatToBottom(chatScrollRef);
 
-      const chatData = await chatResp.json();
-      const { framedImages, cleanedResponse } = this.parseFramedResponse(chatData.response);
+        const chatResp = await fetch(`${API_BASE_URL}/chat`, {
+          method: "POST",
+          headers: await this.getAuthHeaders(true),
+          body: JSON.stringify({ message: chatMessage }),
+        });
+        await this.ensureOk(chatResp, "Failed to process images");
 
-      this.framedImages = framedImages;
-      this.messages.push({
-        id: `msg-${Date.now()}`,
-        role: "assistant",
-        content:
-          cleanedResponse ||
-          `Done. Finished processing ${this.uploadedImages.length} image(s).`,
-        timestamp: new Date(),
-      });
-    } catch (error) {
-      console.error(error);
-      this.messages.push({
-        id: `err-${Date.now()}`,
-        role: "assistant",
-        content: this.formatErrorMessage(
-          error,
-          "Sorry, I encountered an error communicating with the backend.",
-          "⚠️ **High Demand**\nI've temporarily reached my AI limit. Please try again soon.",
-        ),
-        timestamp: new Date(),
-      });
-    } finally {
-      this.isProcessing = false;
-      this.scrollChatToBottom(chatScrollRef);
-      if (!this.isMobile) {
-        this.chatOpen = true;
+        const chatData = await chatResp.json();
+        const { framedImages, cleanedResponse } = this.parseFramedResponse(chatData.response);
+
+        this.framedImages = framedImages;
+        this.messages.push({
+          id: `msg-${Date.now()}`,
+          role: "assistant",
+          content:
+            cleanedResponse ||
+            `Done. Finished processing ${this.uploadedImages.length} image(s).`,
+          timestamp: new Date(),
+        });
+      } catch (error) {
+        console.error(error);
+        this.messages.push({
+          id: `err-${Date.now()}`,
+          role: "assistant",
+          content: this.formatErrorMessage(
+            error,
+            "Sorry, I encountered an error communicating with the backend.",
+            "⚠️ **High Demand**\nI've temporarily reached my AI limit. Please try again soon.",
+          ),
+          timestamp: new Date(),
+        });
+      } finally {
+        this.isProcessing = false;
+        this.scrollChatToBottom(chatScrollRef);
+        if (!this.isMobile) {
+          this.chatOpen = true;
+        }
       }
     }
   }
