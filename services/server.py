@@ -194,8 +194,7 @@ def _count_event_tokens(event: object) -> tuple[int, int]:
 
 
 def _record_chat_usage(uid: str, input_tokens: int, output_tokens: int) -> None:
-    model_name = root_agent.model if isinstance(root_agent.model, str) else ""
-    cost_usd_micros = estimate_cost_usd_micros(model_name, input_tokens, output_tokens)
+    cost_usd_micros = estimate_cost_usd_micros(root_agent.canonical_model.model, input_tokens, output_tokens)
     try:
         quota_service.record_usage(uid, input_tokens, output_tokens, cost_usd_micros)
     except Exception:

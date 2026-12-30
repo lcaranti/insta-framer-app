@@ -5,4 +5,7 @@
 - [x] Configure static SvelteKit build + `firebase.json` `/api/**` rewrite
 - [x] Add `Dockerfile` and `.dockerignore`
 - [x] Add per-user token & spend tracking (`event.usage_metadata` -> Firestore -> `GET /api/usage` + Settings UI)
-- [ ] Evaluate upgrading `GEMINI_MODEL` to `gemini-4-hydrogen` or `gemini-helium` (test locally for curation quality, latency, and thinking-token cost before switching prod)
+- [x] Evaluate upgrading `GEMINI_MODEL`: switched prod to `gemini-helium` at `medium` thinking (flash-lite gave shallow, inconsistent curation; hydrogen took >3 min)
+- [ ] Verify prod `/api/chat` latency on helium stays under Firebase Hosting's 60s timeout; if not, try `gemini_thinking_level = "low"`
+- [ ] Local `GOOGLE_API_KEY` is a free-tier key (`gen-lang-client-0585924365`, no billing; 20 req/day/model, data may train Google models). Replace it with a dev key from a billing-enabled project.
+- [ ] Remove "Copilot" from GitHub contributors: no commit in any repo/branch (checked 2026-12-30) has Copilot as author, committer, or `Co-authored-by`; only `v0[bot]` appears. Check which repo shows it, inspect via `gh api repos/lcaranti/<repo>/contributors`, and look at closed PRs / deleted branches or a stale contributors cache.

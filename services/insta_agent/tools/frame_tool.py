@@ -124,37 +124,40 @@ async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: b
         full_frame: If true, creates a full frame image.
 
     Returns:
-        A string indicating the artifact ID of the generated image.
+        A string indicating the artifact ID of the generated image, or an error
+        message starting with "Error:" explaining how to fix the request.
     """
-    if not images:
-        raise ValueError("At least one image is required for framing.")
-
+    # Invalid input is returned as text rather than raised: an exception aborts the
+    # whole agent run (HTTP 500), whereas a message lets the model regroup and retry.
     decoded_images = [
         img for img_str in images if (img := await _load_single_image(tool_context, img_str)) is not None
     ]
-    if not decoded_images:
-        raise ValueError(
-            "No valid images could be decoded from the input. "
-            "Please ensure inputs are valid artifact IDs, base64 strings, or accessible URLs."
-        )
-
     orientations = {img.width >= img.height for img in decoded_images}
-    if len(orientations) > 1:
-        raise ValueError("All images must be either entirely horizontal/square or entirely vertical.")
 
-    canvas = Image.new("RGB", (CANVAS_WIDTH, CANVAS_HEIGHT), "white")
+    if decoded_images and len(orientations) == 1:
+        canvas = Image.new("RGB", (CANVAS_WIDTH, CANVAS_HEIGHT), "white")
 
-    if full_frame:
-        _paste_full_frame(canvas, decoded_images[0])
-    elif len(decoded_images) <= 3:
-        _paste_linear_stack(canvas, decoded_images)
+        if full_frame:
+            _paste_full_frame(canvas, decoded_images[0])
+        elif len(decoded_images) <= 3:
+            _paste_linear_stack(canvas, decoded_images)
+        else:
+            _paste_grid_2x2(canvas, decoded_images)
+
+        img_byte_arr = io.BytesIO()
+        canvas.save(img_byte_arr, format="JPEG", quality=95)
+        output_part = Part(inline_data=Blob(mime_type="image/jpeg", data=img_byte_arr.getvalue()))
+
+        artifact_id = f"{uuid4()}.jpg"
+        await tool_context.save_artifact(filename=artifact_id, artifact=output_part)
+        return f"Framed image saved as artifact with ID: {artifact_id}"
+    elif decoded_images:
+        return (
+            "Error: All images on one page must be either entirely horizontal/square or entirely vertical. "
+            "Regroup the images by orientation and call frame_tool again."
+        )
     else:
-        _paste_grid_2x2(canvas, decoded_images)
-
-    img_byte_arr = io.BytesIO()
-    canvas.save(img_byte_arr, format="JPEG", quality=95)
-    output_part = Part(inline_data=Blob(mime_type="image/jpeg", data=img_byte_arr.getvalue()))
-
-    artifact_id = f"{uuid4()}.jpg"
-    await tool_context.save_artifact(filename=artifact_id, artifact=output_part)
-    return f"Framed image saved as artifact with ID: {artifact_id}"
+        return (
+            "Error: No valid images could be decoded from the input. "
+            "Use the exact artifact IDs from the [Uploaded Image] tags."
+        )

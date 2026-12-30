@@ -46,17 +46,19 @@ def _make_tool_context(artifacts: dict[str, bytes] | None = None):
 
 
 @pytest.mark.asyncio
-async def test_frame_tool_empty_images_raises():
-    ctx, _ = _make_tool_context()
-    with pytest.raises(ValueError, match="At least one image is required"):
-        await frame_tool(ctx, images=[])
+async def test_frame_tool_empty_images_returns_error():
+    ctx, saved = _make_tool_context()
+    res = await frame_tool(ctx, images=[])
+    assert res.startswith("Error: No valid images could be decoded")
+    assert saved == {}
 
 
 @pytest.mark.asyncio
-async def test_frame_tool_invalid_input_raises():
-    ctx, _ = _make_tool_context()
-    with pytest.raises(ValueError, match="No valid images could be decoded"):
-        await frame_tool(ctx, images=["nonexistent_artifact_id.jpg"])
+async def test_frame_tool_invalid_input_returns_error():
+    ctx, saved = _make_tool_context()
+    res = await frame_tool(ctx, images=["nonexistent_artifact_id.jpg"])
+    assert res.startswith("Error: No valid images could be decoded")
+    assert saved == {}
 
 
 @pytest.mark.asyncio
@@ -116,13 +118,14 @@ async def test_frame_tool_multi_image_layouts_horizontal_and_vertical(count: int
 
 
 @pytest.mark.asyncio
-async def test_frame_tool_mixed_orientation_raises():
+async def test_frame_tool_mixed_orientation_returns_error():
     horiz = _make_jpeg_bytes(800, 500)
     vert = _make_jpeg_bytes(500, 800)
-    ctx, _ = _make_tool_context({"h.jpg": horiz, "v.jpg": vert})
+    ctx, saved = _make_tool_context({"h.jpg": horiz, "v.jpg": vert})
 
-    with pytest.raises(ValueError, match="entirely horizontal/square or entirely vertical"):
-        await frame_tool(ctx, images=["h.jpg", "v.jpg"], full_frame=False)
+    res = await frame_tool(ctx, images=["h.jpg", "v.jpg"], full_frame=False)
+    assert res.startswith("Error: All images on one page")
+    assert saved == {}
 
 
 @pytest.mark.asyncio

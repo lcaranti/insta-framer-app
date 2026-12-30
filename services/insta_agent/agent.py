@@ -3,7 +3,8 @@ import os
 from google.adk.agents.callback_context import CallbackContext
 from google.adk.agents.llm_agent import Agent
 from google.adk.models import LlmRequest, LlmResponse
-from google.genai.types import Part
+from google.adk.models.google_llm import Gemini
+from google.genai.types import GenerateContentConfig, HttpRetryOptions, Part, ThinkingConfig
 
 from .tools.frame_tool import frame_tool
 
@@ -56,8 +57,31 @@ class InstaFramerAgent(Agent):
     pass
 
 
+def _build_generate_config() -> GenerateContentConfig | None:
+    # Unset means "use the model's default"; not every model accepts every level.
+    thinking_level = os.environ.get("GEMINI_THINKING_LEVEL", "").strip().upper()
+    if thinking_level:
+        return GenerateContentConfig(thinking_config=ThinkingConfig(thinking_level=thinking_level))
+    else:
+        return None
+
+
+# Firebase Hosting cuts requests off at 60s, so retries must stay short: one
+# 503 "high demand" retry is worth it, a long exponential backoff is not.
+_RETRY_OPTIONS = HttpRetryOptions(
+    attempts=3,
+    initial_delay=2,
+    max_delay=6,
+    http_status_codes=[500, 502, 503, 504],
+)
+
+
 root_agent = InstaFramerAgent(
-    model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+    model=Gemini(
+        model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        retry_options=_RETRY_OPTIONS,
+    ),
+    generate_content_config=_build_generate_config(),
     name="root_agent",
     description="A helpful assistant for user questions.",
     instruction="""
