@@ -29,8 +29,6 @@
       </div>
       <div class="flex items-center gap-2">
         <span class="text-[11px] uppercase tracking-[0.22em] text-[#86868B] font-medium">Margy Studio</span>
-        <span class="h-px w-8 bg-[#86868B]/40"></span>
-        <span class="text-[11px] uppercase tracking-[0.22em] text-[#86868B] font-medium">Est. 2024</span>
       </div>
     </div>
 

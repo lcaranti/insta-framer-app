@@ -158,78 +158,15 @@ export class AppState {
     return message;
   }
 
-  private async streamChat(
-    message: string,
-    fallbackError: string,
-    chatScrollRef: HTMLElement | null,
-  ): Promise<string> {
-    const headers = {
-      ...(await this.getAuthHeaders(true)),
-      Accept: "text/event-stream",
-    };
-
-    const resp = await fetch(`${API_BASE_URL}/chat/stream`, {
+  private async sendChat(message: string, fallbackError: string): Promise<string> {
+    const resp = await fetch(`${API_BASE_URL}/chat`, {
       method: "POST",
-      headers,
+      headers: await this.getAuthHeaders(true),
       body: JSON.stringify({ message }),
     });
     await this.ensureOk(resp, fallbackError);
-
-    let finalResponse = "";
-    if (!resp.body) {
-      throw new Error(fallbackError);
-    } else {
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let streamDone = false;
-
-      while (!streamDone) {
-        const { value, done } = await reader.read();
-        if (done) {
-          streamDone = true;
-        } else {
-          buffer += decoder.decode(value, { stream: true });
-        }
-
-        const frames = buffer.split("\n\n");
-        buffer = streamDone ? "" : frames.pop() || "";
-
-        for (const frame of frames) {
-          const lines = frame.split("\n");
-          let eventName = "message";
-          const dataLines: string[] = [];
-
-          for (const line of lines) {
-            if (line.startsWith("event:")) {
-              eventName = line.slice(6).trim();
-            } else if (line.startsWith("data:")) {
-              dataLines.push(line.slice(5).trim());
-            }
-          }
-
-          if (dataLines.length > 0) {
-            const payload = JSON.parse(dataLines.join("\n"));
-            if (eventName === "status" && typeof payload.message === "string") {
-              this.agentStatus = payload.message;
-              this.scrollChatToBottom(chatScrollRef);
-            } else if (eventName === "done" && typeof payload.response === "string") {
-              finalResponse = payload.response;
-            } else if (eventName === "error") {
-              if (payload.status === 429) {
-                throw new Error("QUOTA_EXCEEDED");
-              } else if (payload.status === 413) {
-                throw new Error("PAYLOAD_TOO_LARGE");
-              } else {
-                throw new Error(payload.detail || fallbackError);
-              }
-            }
-          }
-        }
-      }
-    }
-
-    return finalResponse;
+    const data = await resp.json();
+    return data.response;
   }
 
   async handleAnalyze(chatScrollRef: HTMLElement | null) {
@@ -275,6 +212,7 @@ export class AppState {
           },
         );
         const uploadTags = perImageTags.flat();
+        this.agentStatus = null;
 
         const chatMessage =
           "Please include this exact text in your message to use the images:\n" +
@@ -288,11 +226,7 @@ export class AppState {
         });
         this.scrollChatToBottom(chatScrollRef);
 
-        const rawResponse = await this.streamChat(
-          chatMessage,
-          "Failed to process images",
-          chatScrollRef,
-        );
+        const rawResponse = await this.sendChat(chatMessage, "Failed to process images");
         const { framedImages, cleanedResponse } = this.parseFramedResponse(rawResponse);
 
         this.framedImages = framedImages;
@@ -338,15 +272,10 @@ export class AppState {
       });
       this.inputMessage = "";
       this.isSending = true;
-      this.agentStatus = "Sending to Margy...";
       this.scrollChatToBottom(chatScrollRef);
 
       try {
-        const rawResponse = await this.streamChat(
-          userMessageStr,
-          "Failed to send message",
-          chatScrollRef,
-        );
+        const rawResponse = await this.sendChat(userMessageStr, "Failed to send message");
         const { framedImages, cleanedResponse } = this.parseFramedResponse(rawResponse);
 
         if (framedImages.length > 0) {
