@@ -1,6 +1,8 @@
 import io
+import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -14,6 +16,7 @@ from services.server import (
     app,
     get_current_user,
     quota_service,
+    runner,
 )
 
 
@@ -179,3 +182,78 @@ async def test_live_e2e_upload_frame_and_fetch_artifact():
         assert artifact_resp.status_code == 200
         framed_img = Image.open(io.BytesIO(artifact_resp.content))
         assert framed_img.size == (1080, 1350)
+
+
+def _parse_sse_events(body: str) -> list[tuple[str, dict]]:
+    parsed: list[tuple[str, dict]] = []
+    for frame in body.strip().split("\n\n"):
+        if frame.strip():
+            event_name = "message"
+            data_str = ""
+            for line in frame.splitlines():
+                if line.startswith("event:"):
+                    event_name = line.split(":", 1)[1].strip()
+                elif line.startswith("data:"):
+                    data_str = line.split(":", 1)[1].strip()
+            if data_str:
+                parsed.append((event_name, json.loads(data_str)))
+    return parsed
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_emits_tool_status_and_done():
+    async def fake_run_async(**_kwargs):
+        yield SimpleNamespace(
+            get_function_calls=lambda: [
+                SimpleNamespace(name="frame_tool", args={"images": ["a.jpg", "b.jpg"]})
+            ],
+            get_function_responses=lambda: [],
+            is_final_response=lambda: False,
+            content=None,
+        )
+        yield SimpleNamespace(
+            get_function_calls=lambda: [],
+            get_function_responses=lambda: [SimpleNamespace(name="frame_tool")],
+            is_final_response=lambda: False,
+            content=None,
+        )
+        yield SimpleNamespace(
+            get_function_calls=lambda: [],
+            get_function_responses=lambda: [],
+            is_final_response=lambda: True,
+            content=SimpleNamespace(parts=[SimpleNamespace(text="All framed!")]),
+        )
+
+    with patch.object(runner, "run_async", side_effect=fake_run_async):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            response = await ac.post(
+                "/api/chat/stream",
+                json={"message": "Frame these", "session_id": "test-sse"},
+            )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    events = _parse_sse_events(response.text)
+    status_messages = [payload["message"] for name, payload in events if name == "status"]
+    assert "Creating collage #1 (2 photos)..." in status_messages
+    assert "Reviewing framed images..." in status_messages
+    assert events[-1] == ("done", {"response": "All framed!"})
+
+
+@pytest.mark.asyncio
+async def test_chat_stream_maps_errors_to_sse_error_event():
+    async def failing_run_async(**_kwargs):
+        raise RuntimeError("429 RESOURCE_EXHAUSTED")
+        yield  # pragma: no cover
+
+    with patch.object(runner, "run_async", side_effect=failing_run_async):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            response = await ac.post(
+                "/api/chat/stream",
+                json={"message": "Frame these", "session_id": "test-sse-err"},
+            )
+
+    assert response.status_code == 200
+    events = _parse_sse_events(response.text)
+    assert events[-1][0] == "error"
+    assert events[-1][1]["status"] == 429

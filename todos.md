@@ -4,3 +4,5 @@
 - [x] Fix `QuotaService` env loading order
 - [x] Configure static SvelteKit build + `firebase.json` `/api/**` rewrite
 - [x] Add `Dockerfile` and `.dockerignore`
+- [ ] Add per-user token & spend tracking (`event.usage_metadata` -> Firestore -> `GET /api/usage` + Settings UI)
+- [ ] Evaluate upgrading `GEMINI_MODEL` to `gemini-4-hydrogen` or `gemini-helium` (test locally for curation quality, latency, and thinking-token cost before switching prod)

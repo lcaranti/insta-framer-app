@@ -1,7 +1,7 @@
 <script lang="ts">
   import { Plus, Loader2, X } from "lucide-svelte";
   import { Button } from "$lib/components/ui/button/index.js";
-  import { appState } from "$lib/state.svelte.js";
+  import { appState, MAX_WORKSPACE_IMAGES } from "$lib/state.svelte.js";
   import { computeJustifiedRows } from "$lib/appUtils.js";
 
   let { containerWidth }: { containerWidth: number } = $props();
@@ -142,7 +142,7 @@
       <span class="font-serif text-[12px] italic text-[#86868B]">01</span>
       <span class="h-px w-6 bg-[#1D1D1F]/15"></span>
       <h2 class="text-[10px] font-medium text-[#86868B] uppercase tracking-[0.22em]">
-        Uploads &mdash; {appState.uploadedImages.length}
+        Uploads &mdash; {appState.uploadedImages.length} / {MAX_WORKSPACE_IMAGES}
       </h2>
     </div>
     <Button
@@ -150,7 +150,7 @@
       size="sm"
       class="h-7 gap-1 rounded-full px-2.5 text-[12px] text-[#86868B] hover:text-[#1D1D1F]"
       onclick={() => fileInputRef?.click()}
-      disabled={appState.isUploading}
+      disabled={appState.isUploading || appState.uploadedImages.length >= MAX_WORKSPACE_IMAGES}
     >
       <Plus class="h-3.5 w-3.5" /> Add
     </Button>
@@ -163,6 +163,10 @@
       class="sr-only"
     />
   </div>
+
+  {#if appState.uploadNotice}
+    <p class="mb-3 text-[12px] text-[#FF6B4A] font-medium">{appState.uploadNotice}</p>
+  {/if}
 
   <div
     role="region"

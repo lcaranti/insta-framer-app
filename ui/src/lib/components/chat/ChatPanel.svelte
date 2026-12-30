@@ -91,12 +91,17 @@
         {/if}
       {/each}
 
-      {#if appState.isSending}
+      {#if appState.isSending || appState.isProcessing}
         <div class="flex justify-start">
-          <div class="bg-white border border-black/[0.03] shadow-sm rounded-2xl rounded-tl-md px-4 py-3 flex items-center gap-1.5 h-10">
-            <div class="h-1.5 w-1.5 rounded-full bg-[#1D1D1F]/40 animate-bounce" style="animation-delay: 0ms"></div>
-            <div class="h-1.5 w-1.5 rounded-full bg-[#1D1D1F]/30 animate-bounce" style="animation-delay: 150ms"></div>
-            <div class="h-1.5 w-1.5 rounded-full bg-[#1D1D1F]/20 animate-bounce" style="animation-delay: 300ms"></div>
+          <div class="bg-white border border-black/[0.03] shadow-sm rounded-2xl rounded-tl-md px-4 py-2.5 flex items-center gap-2.5 min-h-10">
+            <div class="flex items-center gap-1.5 shrink-0">
+              <div class="h-1.5 w-1.5 rounded-full bg-[#FF6B4A]/70 animate-bounce" style="animation-delay: 0ms"></div>
+              <div class="h-1.5 w-1.5 rounded-full bg-[#FF6B4A]/50 animate-bounce" style="animation-delay: 150ms"></div>
+              <div class="h-1.5 w-1.5 rounded-full bg-[#FF6B4A]/30 animate-bounce" style="animation-delay: 300ms"></div>
+            </div>
+            {#if appState.agentStatus}
+              <span class="text-[12px] text-[#86868B] font-medium">{appState.agentStatus}</span>
+            {/if}
           </div>
         </div>
       {/if}

@@ -1,7 +1,10 @@
 import { tick } from "svelte";
 import type { UploadedImage, FramedImage, Message } from "./types.js";
 import { authState } from "$lib/auth.svelte.js";
-import { downscaleImageForUpload } from "$lib/appUtils.js";
+import { downscaleImageForUpload, mapWithConcurrency } from "$lib/appUtils.js";
+
+const UPLOAD_CONCURRENCY = 3;
+export const MAX_WORKSPACE_IMAGES = 16;
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ||
@@ -18,6 +21,8 @@ export class AppState {
   isProcessing = $state(false);
   isUploading = $state(false);
   isSending = $state(false);
+  agentStatus = $state<string | null>(null);
+  uploadNotice = $state<string | null>(null);
   lightboxImage = $state<FramedImage | null>(null);
   inputMessage = $state("");
 
@@ -42,18 +47,30 @@ export class AppState {
     const fileArray = Array.from(files).filter((f) =>
       f.type.startsWith("image/"),
     );
-    const newImages: UploadedImage[] = fileArray.map((file) => ({
-      id: `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-      file,
-      previewUrl: URL.createObjectURL(file),
-    }));
-    this.uploadedImages = [...this.uploadedImages, ...newImages];
+    const remainingSlots = Math.max(0, MAX_WORKSPACE_IMAGES - this.uploadedImages.length);
+    const acceptedFiles = fileArray.slice(0, remainingSlots);
+
+    if (fileArray.length > remainingSlots) {
+      this.uploadNotice = `Workspace is limited to ${MAX_WORKSPACE_IMAGES} photos at a time.`;
+    } else {
+      this.uploadNotice = null;
+    }
+
+    if (acceptedFiles.length > 0) {
+      const newImages: UploadedImage[] = acceptedFiles.map((file) => ({
+        id: `${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+        file,
+        previewUrl: URL.createObjectURL(file),
+      }));
+      this.uploadedImages = [...this.uploadedImages, ...newImages];
+    }
   }
 
   handleImageRemoved(id: string) {
     const img = this.uploadedImages.find((i) => i.id === id);
     if (img) URL.revokeObjectURL(img.previewUrl);
     this.uploadedImages = this.uploadedImages.filter((i) => i.id !== id);
+    this.uploadNotice = null;
 
     const newRatios = { ...this.aspectRatios };
     delete newRatios[id];
@@ -66,6 +83,7 @@ export class AppState {
     this.framedImages = [];
     this.aspectRatios = {};
     this.framedAspectRatios = {};
+    this.uploadNotice = null;
   }
 
   async scrollChatToBottom(chatScrollRef: HTMLElement | null) {
@@ -140,35 +158,123 @@ export class AppState {
     return message;
   }
 
+  private async streamChat(
+    message: string,
+    fallbackError: string,
+    chatScrollRef: HTMLElement | null,
+  ): Promise<string> {
+    const headers = {
+      ...(await this.getAuthHeaders(true)),
+      Accept: "text/event-stream",
+    };
+
+    const resp = await fetch(`${API_BASE_URL}/chat/stream`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message }),
+    });
+    await this.ensureOk(resp, fallbackError);
+
+    let finalResponse = "";
+    if (!resp.body) {
+      throw new Error(fallbackError);
+    } else {
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let streamDone = false;
+
+      while (!streamDone) {
+        const { value, done } = await reader.read();
+        if (done) {
+          streamDone = true;
+        } else {
+          buffer += decoder.decode(value, { stream: true });
+        }
+
+        const frames = buffer.split("\n\n");
+        buffer = streamDone ? "" : frames.pop() || "";
+
+        for (const frame of frames) {
+          const lines = frame.split("\n");
+          let eventName = "message";
+          const dataLines: string[] = [];
+
+          for (const line of lines) {
+            if (line.startsWith("event:")) {
+              eventName = line.slice(6).trim();
+            } else if (line.startsWith("data:")) {
+              dataLines.push(line.slice(5).trim());
+            }
+          }
+
+          if (dataLines.length > 0) {
+            const payload = JSON.parse(dataLines.join("\n"));
+            if (eventName === "status" && typeof payload.message === "string") {
+              this.agentStatus = payload.message;
+              this.scrollChatToBottom(chatScrollRef);
+            } else if (eventName === "done" && typeof payload.response === "string") {
+              finalResponse = payload.response;
+            } else if (eventName === "error") {
+              if (payload.status === 429) {
+                throw new Error("QUOTA_EXCEEDED");
+              } else if (payload.status === 413) {
+                throw new Error("PAYLOAD_TOO_LARGE");
+              } else {
+                throw new Error(payload.detail || fallbackError);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    return finalResponse;
+  }
+
   async handleAnalyze(chatScrollRef: HTMLElement | null) {
     if (this.uploadedImages.length > 0 && !this.isProcessing) {
       this.isProcessing = true;
       this.framedImages = [];
+      const total = this.uploadedImages.length;
+      let uploadedCount = 0;
+      this.agentStatus = `Uploading photos (0/${total})...`;
+      if (!this.isMobile) {
+        this.chatOpen = true;
+      }
 
       try {
-        const uploadTags: string[] = [];
         const authHeaders = await this.getAuthHeaders();
 
-        // Upload one downscaled image per request so multi-photo batches stay well
-        // under Firebase Hosting / Cloud Run's 32 MiB per-request body limit.
-        for (const img of this.uploadedImages) {
-          const preparedFile = await downscaleImageForUpload(img.file);
-          const formData = new FormData();
-          formData.append("files", preparedFile);
+        // Upload one downscaled image per request (capped at 3 concurrent) to stay
+        // under Cloud Run's 32 MiB body limit and 1 GiB memory ceiling.
+        const perImageTags = await mapWithConcurrency(
+          this.uploadedImages,
+          UPLOAD_CONCURRENCY,
+          async (img) => {
+            const preparedFile = await downscaleImageForUpload(img.file);
+            const formData = new FormData();
+            formData.append("files", preparedFile);
 
-          const uploadResp = await fetch(`${API_BASE_URL}/upload`, {
-            method: "POST",
-            headers: authHeaders,
-            body: formData,
-          });
-          await this.ensureOk(uploadResp, "Failed to upload files");
-          const uploadData = await uploadResp.json();
-          for (const item of uploadData.results || []) {
-            if (item?.artifact_id) {
-              uploadTags.push(`[Uploaded Image] artifact_id: ${item.artifact_id}`);
+            const uploadResp = await fetch(`${API_BASE_URL}/upload`, {
+              method: "POST",
+              headers: authHeaders,
+              body: formData,
+            });
+            await this.ensureOk(uploadResp, "Failed to upload files");
+            const uploadData = await uploadResp.json();
+            uploadedCount += 1;
+            this.agentStatus = `Uploading photos (${uploadedCount}/${total})...`;
+            const tags: string[] = [];
+            for (const item of uploadData.results || []) {
+              if (item?.artifact_id) {
+                tags.push(`[Uploaded Image] artifact_id: ${item.artifact_id}`);
+              }
             }
-          }
-        }
+            return tags;
+          },
+        );
+        const uploadTags = perImageTags.flat();
 
         const chatMessage =
           "Please include this exact text in your message to use the images:\n" +
@@ -182,15 +288,12 @@ export class AppState {
         });
         this.scrollChatToBottom(chatScrollRef);
 
-        const chatResp = await fetch(`${API_BASE_URL}/chat`, {
-          method: "POST",
-          headers: await this.getAuthHeaders(true),
-          body: JSON.stringify({ message: chatMessage }),
-        });
-        await this.ensureOk(chatResp, "Failed to process images");
-
-        const chatData = await chatResp.json();
-        const { framedImages, cleanedResponse } = this.parseFramedResponse(chatData.response);
+        const rawResponse = await this.streamChat(
+          chatMessage,
+          "Failed to process images",
+          chatScrollRef,
+        );
+        const { framedImages, cleanedResponse } = this.parseFramedResponse(rawResponse);
 
         this.framedImages = framedImages;
         this.messages.push({
@@ -215,6 +318,7 @@ export class AppState {
         });
       } finally {
         this.isProcessing = false;
+        this.agentStatus = null;
         this.scrollChatToBottom(chatScrollRef);
         if (!this.isMobile) {
           this.chatOpen = true;
@@ -224,55 +328,54 @@ export class AppState {
   }
 
   async handleSendMessage(chatScrollRef: HTMLElement | null) {
-    if (!this.inputMessage.trim() || this.isSending) return;
-
-    const userMessageStr = this.inputMessage.trim();
-    this.messages.push({
-      id: `msg-${Date.now()}`,
-      role: "user",
-      content: userMessageStr,
-      timestamp: new Date(),
-    });
-    this.inputMessage = "";
-    this.isSending = true;
-    this.scrollChatToBottom(chatScrollRef);
-
-    try {
-      const chatResp = await fetch(`${API_BASE_URL}/chat`, {
-        method: "POST",
-        headers: await this.getAuthHeaders(true),
-        body: JSON.stringify({ message: userMessageStr }),
-      });
-      await this.ensureOk(chatResp, "Failed to send message");
-
-      const chatData = await chatResp.json();
-      const { framedImages, cleanedResponse } = this.parseFramedResponse(chatData.response);
-
-      if (framedImages.length > 0) {
-        this.framedImages = [...framedImages, ...this.framedImages];
-      }
-
+    if (this.inputMessage.trim() && !this.isSending) {
+      const userMessageStr = this.inputMessage.trim();
       this.messages.push({
         id: `msg-${Date.now()}`,
-        role: "assistant",
-        content: cleanedResponse,
+        role: "user",
+        content: userMessageStr,
         timestamp: new Date(),
       });
-    } catch (error) {
-      console.error(error);
-      this.messages.push({
-        id: `err-${Date.now()}`,
-        role: "assistant",
-        content: this.formatErrorMessage(
-          error,
-          "Sorry, an error occurred.",
-          "⚠️ **High Demand**\nPlease try again soon.",
-        ),
-        timestamp: new Date(),
-      });
-    } finally {
-      this.isSending = false;
+      this.inputMessage = "";
+      this.isSending = true;
+      this.agentStatus = "Sending to Margy...";
       this.scrollChatToBottom(chatScrollRef);
+
+      try {
+        const rawResponse = await this.streamChat(
+          userMessageStr,
+          "Failed to send message",
+          chatScrollRef,
+        );
+        const { framedImages, cleanedResponse } = this.parseFramedResponse(rawResponse);
+
+        if (framedImages.length > 0) {
+          this.framedImages = [...framedImages, ...this.framedImages];
+        }
+
+        this.messages.push({
+          id: `msg-${Date.now()}`,
+          role: "assistant",
+          content: cleanedResponse,
+          timestamp: new Date(),
+        });
+      } catch (error) {
+        console.error(error);
+        this.messages.push({
+          id: `err-${Date.now()}`,
+          role: "assistant",
+          content: this.formatErrorMessage(
+            error,
+            "Sorry, an error occurred.",
+            "⚠️ **High Demand**\nPlease try again soon.",
+          ),
+          timestamp: new Date(),
+        });
+      } finally {
+        this.isSending = false;
+        this.agentStatus = null;
+        this.scrollChatToBottom(chatScrollRef);
+      }
     }
   }
 
