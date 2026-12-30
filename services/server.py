@@ -1,18 +1,16 @@
 import glob
 import hashlib
 import io
-import json
 import logging
 import os
 import re
-from collections.abc import AsyncIterator
 from pathlib import Path
 
 import firebase_admin
 import uvicorn
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from firebase_admin import auth as firebase_auth
 from google.adk.apps.app import App
@@ -182,87 +180,60 @@ def _encode_image_part(path: str) -> Part | None:
         return None
 
 
-def _map_chat_error(error: Exception) -> tuple[int, str]:
+def _raise_mapped_chat_error(error: Exception) -> None:
     msg = str(error)
     msg_lower = msg.lower()
 
     if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg_lower:
-        result = (
-            429,
-            "Our AI model quota has been temporarily exceeded. Please wait a moment and try again.",
+        raise HTTPException(
+            status_code=429,
+            detail="Our AI model quota has been temporarily exceeded. Please wait a moment and try again.",
         )
     elif "503" in msg or "UNAVAILABLE" in msg:
-        result = (
-            503,
-            "The AI model is experiencing a temporary spike in high demand and is unavailable. Please try again.",
+        raise HTTPException(
+            status_code=503,
+            detail="The AI model is experiencing a temporary spike in high demand and is unavailable. Please try again.",
         )
     elif "size exceeds" in msg_lower or "too large" in msg_lower or "400" in msg:
-        result = (
-            413,
-            "The requested image payload is too large. Please resize photos before processing.",
+        raise HTTPException(
+            status_code=413,
+            detail="The requested image payload is too large. Please resize photos before processing.",
         )
     else:
         logger.exception("Unhandled error during chat invocation")
-        result = (
-            500,
-            "An internal error occurred while processing your request.",
+        raise HTTPException(
+            status_code=500,
+            detail="An internal error occurred while processing your request.",
         )
-    return result
-
-
-def _raise_mapped_chat_error(error: Exception) -> None:
-    status_code, detail = _map_chat_error(error)
-    raise HTTPException(status_code=status_code, detail=detail)
-
-
-def _format_sse_event(event_name: str, payload: dict[str, object]) -> str:
-    return f"event: {event_name}\ndata: {json.dumps(payload)}\n\n"
-
-
-def _describe_tool_call(tool_name: str, tool_args: dict[str, object] | None, frame_index: int) -> str:
-    if tool_name == "frame_tool":
-        images = tool_args.get("images") if isinstance(tool_args, dict) else None
-        count = len(images) if isinstance(images, list) else 0
-        if count > 1:
-            label = f"Creating collage #{frame_index} ({count} photos)..."
-        else:
-            label = f"Framing image #{frame_index}..."
-    else:
-        label = f"Running {tool_name}..."
-    return label
-
-
-async def _prepare_chat_message(uid: str, request: ChatRequest) -> Content:
-    session = await session_service.get_session(
-        app_name=app_adk.name,
-        user_id=uid,
-        session_id=request.session_id,
-    )
-    if not session:
-        await session_service.create_session(
-            app_name=app_adk.name,
-            user_id=uid,
-            session_id=request.session_id,
-        )
-
-    artifact_ids = UPLOADED_ARTIFACT_TAG_RE.findall(request.message)
-    # Strip upload tags so the LLM uses the canonical artifact_id injected by before_model_callback.
-    message_text = UPLOADED_ARTIFACT_TAG_RE.sub("", request.message).strip()
-
-    parts: list[Part] = [Part(text=message_text)] if message_text else []
-    for artifact_id in artifact_ids:
-        resolved_path = _resolve_user_upload_path(uid, artifact_id)
-        if resolved_path is not None and (img_part := _encode_image_part(str(resolved_path))):
-            parts.append(img_part)
-
-    return Content(role="user", parts=parts or [Part(text=" ")])
 
 
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_user)) -> ChatResponse:
     quota_service.reserve_quota(uid, chat_count=1)
     try:
-        new_message = await _prepare_chat_message(uid, request)
+        session = await session_service.get_session(
+            app_name=app_adk.name,
+            user_id=uid,
+            session_id=request.session_id,
+        )
+        if not session:
+            await session_service.create_session(
+                app_name=app_adk.name,
+                user_id=uid,
+                session_id=request.session_id,
+            )
+
+        artifact_ids = UPLOADED_ARTIFACT_TAG_RE.findall(request.message)
+        # Strip upload tags so the LLM uses the canonical artifact_id injected by before_model_callback.
+        message_text = UPLOADED_ARTIFACT_TAG_RE.sub("", request.message).strip()
+
+        parts: list[Part] = [Part(text=message_text)] if message_text else []
+        for artifact_id in artifact_ids:
+            resolved_path = _resolve_user_upload_path(uid, artifact_id)
+            if resolved_path is not None and (img_part := _encode_image_part(str(resolved_path))):
+                parts.append(img_part)
+
+        new_message = Content(role="user", parts=parts or [Part(text=" ")])
 
         text_chunks: list[str] = []
         async for event in runner.run_async(
@@ -279,66 +250,6 @@ async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_use
         raise
     except Exception as e:
         _raise_mapped_chat_error(e)
-
-
-@app.post("/api/chat/stream")
-async def chat_stream_endpoint(
-    request: ChatRequest,
-    uid: str = Depends(get_current_user),
-) -> StreamingResponse:
-    # Reserve quota before opening the stream so 429 errors return a normal HTTP status code.
-    quota_service.reserve_quota(uid, chat_count=1)
-
-    async def event_generator() -> AsyncIterator[str]:
-        try:
-            yield _format_sse_event("status", {"stage": "received", "message": "Reached Margy..."})
-            new_message = await _prepare_chat_message(uid, request)
-            yield _format_sse_event("status", {"stage": "thinking", "message": "Thinking & planning frames..."})
-
-            text_chunks: list[str] = []
-            frame_count = 0
-
-            async for event in runner.run_async(
-                user_id=uid,
-                session_id=request.session_id,
-                new_message=new_message,
-            ):
-                function_calls = event.get_function_calls() if hasattr(event, "get_function_calls") else []
-                function_responses = (
-                    event.get_function_responses() if hasattr(event, "get_function_responses") else []
-                )
-
-                if function_calls:
-                    for call in function_calls:
-                        tool_name = call.name or "tool"
-                        if tool_name == "frame_tool":
-                            frame_count += 1
-                        status_msg = _describe_tool_call(tool_name, call.args, frame_count)
-                        yield _format_sse_event("status", {"stage": "tool", "message": status_msg})
-                elif function_responses:
-                    yield _format_sse_event(
-                        "status",
-                        {"stage": "thinking", "message": "Reviewing framed images..."},
-                    )
-
-                if event.is_final_response() and event.content and event.content.parts:
-                    text_chunks.extend(part.text for part in event.content.parts if part.text)
-
-            final_text = "".join(text_chunks) or "The agent did not return a text response."
-            yield _format_sse_event("done", {"response": final_text})
-        except Exception as e:
-            status_code, detail = _map_chat_error(e)
-            yield _format_sse_event("error", {"status": status_code, "detail": detail})
-
-    return StreamingResponse(
-        event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",
-        },
-    )
 
 
 @app.post("/api/upload")
