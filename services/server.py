@@ -36,6 +36,7 @@ load_env("services/.env")
 load_env(".env")
 
 from services.insta_agent.agent import root_agent
+from services.pricing import estimate_cost_usd_micros
 from services.quota_service import quota_service
 
 logger = logging.getLogger(__name__)
@@ -163,6 +164,45 @@ class ChatResponse(BaseModel):
     response: str
 
 
+class TodayUsage(BaseModel):
+    images_used: int
+    images_limit: int
+    chats_used: int
+    chats_limit: int
+
+
+class MonthUsage(BaseModel):
+    input_tokens: int
+    output_tokens: int
+    cost_usd: float
+
+
+class UsageResponse(BaseModel):
+    today: TodayUsage
+    month: MonthUsage
+
+
+def _count_event_tokens(event: object) -> tuple[int, int]:
+    usage = getattr(event, "usage_metadata", None)
+    if usage is not None:
+        input_tokens = (usage.prompt_token_count or 0) + (usage.tool_use_prompt_token_count or 0)
+        output_tokens = (usage.candidates_token_count or 0) + (usage.thoughts_token_count or 0)
+        result = (input_tokens, output_tokens)
+    else:
+        result = (0, 0)
+    return result
+
+
+def _record_chat_usage(uid: str, input_tokens: int, output_tokens: int) -> None:
+    model_name = root_agent.model if isinstance(root_agent.model, str) else ""
+    cost_usd_micros = estimate_cost_usd_micros(model_name, input_tokens, output_tokens)
+    try:
+        quota_service.record_usage(uid, input_tokens, output_tokens, cost_usd_micros)
+    except Exception:
+        # Usage tracking is informational; a failed write must not discard an answer the user already paid quota for.
+        logger.exception("Failed to record chat token usage")
+
+
 def _encode_image_part(path: str) -> Part | None:
     # Downscale before sending to Gemini so raw 20+ MP camera uploads don't exceed request limits.
     try:
@@ -210,6 +250,8 @@ def _raise_mapped_chat_error(error: Exception) -> None:
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_user)) -> ChatResponse:
     quota_service.reserve_quota(uid, chat_count=1)
+    input_tokens = 0
+    output_tokens = 0
     try:
         session = await session_service.get_session(
             app_name=app_adk.name,
@@ -241,6 +283,9 @@ async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_use
             session_id=request.session_id,
             new_message=new_message,
         ):
+            event_input_tokens, event_output_tokens = _count_event_tokens(event)
+            input_tokens += event_input_tokens
+            output_tokens += event_output_tokens
             if event.is_final_response() and event.content and event.content.parts:
                 text_chunks.extend(part.text for part in event.content.parts if part.text)
 
@@ -250,6 +295,23 @@ async def chat_endpoint(request: ChatRequest, uid: str = Depends(get_current_use
         raise
     except Exception as e:
         _raise_mapped_chat_error(e)
+    finally:
+        # Record in finally so tokens spent before a mid-run failure still count toward the estimate.
+        _record_chat_usage(uid, input_tokens, output_tokens)
+
+
+@app.get("/api/usage", response_model=UsageResponse)
+async def usage_endpoint(uid: str = Depends(get_current_user)) -> UsageResponse:
+    usage = quota_service.get_usage(uid)
+    month = usage["month"]
+    return UsageResponse(
+        today=TodayUsage(**usage["today"]),
+        month=MonthUsage(
+            input_tokens=month["input_tokens"],
+            output_tokens=month["output_tokens"],
+            cost_usd=month["cost_usd_micros"] / 1_000_000,
+        ),
+    )
 
 
 @app.post("/api/upload")

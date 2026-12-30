@@ -1,4 +1,5 @@
 import os
+import calendar
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
@@ -33,13 +34,14 @@ class QuotaService:
             client = firestore.client()
         return client
 
-    def _get_doc_ref(self, client: firestore.Client, uid: str) -> firestore.DocumentReference:
-        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        return client.collection("usage-limits").document(uid).collection("daily").document(date_str)
+    def _get_doc_ref(
+        self, client: firestore.Client, uid: str, date_str: str | None = None
+    ) -> firestore.DocumentReference:
+        day = date_str or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        return client.collection("usage-limits").document(uid).collection("daily").document(day)
 
     def _get_global_doc_ref(self, client: firestore.Client) -> firestore.DocumentReference:
-        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        return client.collection("usage-limits").document("_global").collection("daily").document(date_str)
+        return self._get_doc_ref(client, "_global")
 
     def _validate_limits(
         self,
@@ -101,6 +103,52 @@ class QuotaService:
                 transaction.set(global_ref, global_updates, merge=True)
 
             _reserve_in_transaction(client.transaction())
+
+    def record_usage(self, uid: str, input_tokens: int, output_tokens: int, cost_usd_micros: int) -> None:
+        """Adds token usage and estimated cost to the user's and the global daily totals."""
+        if input_tokens > 0 or output_tokens > 0:
+            client = self._get_client()
+            # Increment is commutative, so concurrent requests can't lose each other's updates
+            # without the read-then-write transaction that reserve_quota needs.
+            updates = {
+                "input_tokens": firestore.Increment(input_tokens),
+                "output_tokens": firestore.Increment(output_tokens),
+                "cost_usd_micros": firestore.Increment(cost_usd_micros),
+            }
+            batch = client.batch()
+            batch.set(self._get_doc_ref(client, uid), updates, merge=True)
+            batch.set(self._get_global_doc_ref(client), updates, merge=True)
+            batch.commit()
+
+    def get_usage(self, uid: str) -> dict[str, dict[str, int]]:
+        """Returns today's quota usage and month-to-date token and cost totals for one user."""
+        client = self._get_client()
+        now = datetime.now(timezone.utc)
+        days_in_month = calendar.monthrange(now.year, now.month)[1]
+        month_refs = [
+            self._get_doc_ref(client, uid, f"{now:%Y-%m}-{day:02d}") for day in range(1, days_in_month + 1)
+        ]
+        today_id = f"{now:%Y-%m-%d}"
+
+        today_data: dict[str, int] = {}
+        month_totals = {"input_tokens": 0, "output_tokens": 0, "cost_usd_micros": 0}
+        for snapshot in client.get_all(month_refs):
+            if snapshot.exists:
+                data = snapshot.to_dict() or {}
+                for key in month_totals:
+                    month_totals[key] += int(data.get(key, 0))
+                if snapshot.id == today_id:
+                    today_data = data
+
+        return {
+            "today": {
+                "images_used": int(today_data.get("image_count", 0)),
+                "images_limit": self.max_images,
+                "chats_used": int(today_data.get("chat_count", 0)),
+                "chats_limit": self.max_chat_invocations,
+            },
+            "month": month_totals,
+        }
 
 
 quota_service = QuotaService()

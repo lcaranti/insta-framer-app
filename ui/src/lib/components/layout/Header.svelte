@@ -3,6 +3,12 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { appState } from "$lib/state.svelte.js";
   import { authState } from "$lib/auth.svelte.js";
+  import { Popover } from "bits-ui";
+
+  function formatCost(usd: number): string {
+    // Typical monthly spend is fractions of a cent, so two decimals would always show $0.00.
+    return usd > 0 && usd < 0.01 ? `$${usd.toFixed(4)}` : `$${usd.toFixed(2)}`;
+  }
 </script>
 
 <header class="sticky top-0 z-30 glass-heavy shadow-[0_1px_0_rgba(0,0,0,0.03),0_4px_16px_rgba(0,0,0,0.02)] shrink-0">
@@ -56,20 +62,62 @@
       <div class="h-4 w-px bg-black/[0.08] mx-1"></div>
 
       {#if authState.user}
-        <button
-          class="h-8 flex items-center gap-2 pl-1 pr-3 rounded-full hover:bg-black/[0.05] transition-colors"
-          onclick={() => authState.logout()}
-          title="Sign out"
-        >
-          {#if authState.user.photoURL}
-            <img src={authState.user.photoURL} alt="Profile" class="w-6 h-6 rounded-full ring-1 ring-black/[0.06]" />
-          {:else}
-            <div class="w-6 h-6 rounded-full bg-[#1D1D1F] flex items-center justify-center text-white text-[10px] uppercase font-medium ring-1 ring-black/[0.06]">
-              {authState.user.email?.charAt(0) || "U"}
-            </div>
-          {/if}
-          <span class="hidden sm:inline text-[13px] font-medium text-[#1D1D1F]">Sign Out</span>
-        </button>
+        <Popover.Root onOpenChange={(open) => open && appState.loadUsage()}>
+          <Popover.Trigger
+            class="h-8 flex items-center gap-2 pl-1 pr-3 rounded-full hover:bg-black/[0.05] transition-colors"
+            title="Account & usage"
+          >
+            {#if authState.user.photoURL}
+              <img src={authState.user.photoURL} alt="Profile" class="w-6 h-6 rounded-full ring-1 ring-black/[0.06]" />
+            {:else}
+              <div class="w-6 h-6 rounded-full bg-[#1D1D1F] flex items-center justify-center text-white text-[10px] uppercase font-medium ring-1 ring-black/[0.06]">
+                {authState.user.email?.charAt(0) || "U"}
+              </div>
+            {/if}
+            <span class="hidden sm:inline text-[13px] font-medium text-[#1D1D1F]">Account</span>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              align="end"
+              sideOffset={8}
+              class="z-50 w-64 rounded-2xl bg-white p-4 shadow-[0_8px_32px_rgba(0,0,0,0.12),0_1px_2px_rgba(0,0,0,0.06)] ring-1 ring-black/[0.06]"
+            >
+              <p class="text-[12px] text-[#86868B] truncate">{authState.user.email}</p>
+
+              <div class="mt-3 space-y-2">
+                <p class="text-[10px] uppercase tracking-[0.18em] text-[#86868B] font-medium">Today</p>
+                {#if appState.usage}
+                  <div class="flex justify-between text-[13px] text-[#1D1D1F]">
+                    <span>Photos</span>
+                    <span class="tabular-nums">{appState.usage.today.images_used} / {appState.usage.today.images_limit}</span>
+                  </div>
+                  <div class="flex justify-between text-[13px] text-[#1D1D1F]">
+                    <span>Chats</span>
+                    <span class="tabular-nums">{appState.usage.today.chats_used} / {appState.usage.today.chats_limit}</span>
+                  </div>
+
+                  <p class="pt-2 text-[10px] uppercase tracking-[0.18em] text-[#86868B] font-medium">This month</p>
+                  <div class="flex justify-between text-[13px] text-[#1D1D1F]">
+                    <span>Estimated AI cost</span>
+                    <span class="tabular-nums">≈ {formatCost(appState.usage.month.cost_usd)}</span>
+                  </div>
+                  <p class="text-[11px] text-[#86868B]">Estimate from token usage, not an exact bill.</p>
+                {:else if appState.usageError}
+                  <p class="text-[13px] text-[#86868B]">Couldn't load usage right now.</p>
+                {:else}
+                  <p class="text-[13px] text-[#86868B]">Loading…</p>
+                {/if}
+              </div>
+
+              <button
+                class="mt-4 w-full h-8 rounded-full text-[13px] font-medium text-[#1D1D1F] bg-black/[0.04] hover:bg-black/[0.08] transition-colors"
+                onclick={() => authState.logout()}
+              >
+                Sign out
+              </button>
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       {/if}
     </div>
   </div>

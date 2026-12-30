@@ -1,12 +1,15 @@
 import io
 import re
+from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 from PIL import Image
 
+from services.pricing import estimate_cost_usd_micros
 from services.server import (
     MAX_FILES_PER_UPLOAD,
     MAX_UPLOAD_FILE_BYTES,
@@ -14,6 +17,7 @@ from services.server import (
     app,
     get_current_user,
     quota_service,
+    runner,
 )
 
 
@@ -179,3 +183,84 @@ async def test_live_e2e_upload_frame_and_fetch_artifact():
         assert artifact_resp.status_code == 200
         framed_img = Image.open(io.BytesIO(artifact_resp.content))
         assert framed_img.size == (1080, 1350)
+
+
+def test_estimate_cost_usd_micros_uses_model_price_and_high_fallback():
+    assert estimate_cost_usd_micros("gemini-3.5-flash-lite", 1_000_000, 0) == 300_000
+    assert estimate_cost_usd_micros("gemini-3.5-flash-lite", 0, 1_000) == 2_500
+    assert estimate_cost_usd_micros("unknown-model", 1_000_000, 0) == 1_500_000
+
+
+@pytest.mark.asyncio
+async def test_chat_records_token_usage_summed_across_model_calls():
+    def usage(prompt, candidates, thoughts):
+        return SimpleNamespace(
+            prompt_token_count=prompt,
+            tool_use_prompt_token_count=None,
+            candidates_token_count=candidates,
+            thoughts_token_count=thoughts,
+        )
+
+    async def fake_run_async(**_kwargs):
+        yield SimpleNamespace(usage_metadata=usage(1_000, 50, 200), is_final_response=lambda: False, content=None)
+        yield SimpleNamespace(usage_metadata=None, is_final_response=lambda: False, content=None)
+        yield SimpleNamespace(
+            usage_metadata=usage(1_500, 100, None),
+            is_final_response=lambda: True,
+            content=SimpleNamespace(parts=[SimpleNamespace(text="Done!")]),
+        )
+
+    with (
+        patch.object(runner, "run_async", side_effect=fake_run_async),
+        patch.object(quota_service, "record_usage") as record_usage,
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            response = await ac.post("/api/chat", json={"message": "hi", "session_id": "usage-test"})
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "Done!"
+    record_usage.assert_called_once()
+    uid, input_tokens, output_tokens, _cost = record_usage.call_args.args
+    assert (uid, input_tokens, output_tokens) == ("test-user", 2_500, 350)
+
+
+@pytest.mark.asyncio
+async def test_chat_still_answers_when_usage_recording_fails():
+    async def fake_run_async(**_kwargs):
+        yield SimpleNamespace(
+            usage_metadata=None,
+            is_final_response=lambda: True,
+            content=SimpleNamespace(parts=[SimpleNamespace(text="Hello")]),
+        )
+
+    with (
+        patch.object(runner, "run_async", side_effect=fake_run_async),
+        patch.object(quota_service, "_get_client", side_effect=RuntimeError("firestore down")),
+        patch("services.server._count_event_tokens", return_value=(10, 5)),
+    ):
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
+            response = await ac.post("/api/chat", json={"message": "hi", "session_id": "usage-fail"})
+
+    assert response.status_code == 200
+    assert response.json()["response"] == "Hello"
+
+
+def test_get_usage_sums_month_and_reports_today():
+    today_id = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    fake_client = MagicMock()
+    fake_client.get_all.return_value = [
+        SimpleNamespace(id=today_id, exists=True, to_dict=lambda: {
+            "image_count": 7, "chat_count": 3, "input_tokens": 100, "output_tokens": 20, "cost_usd_micros": 80,
+        }),
+        SimpleNamespace(id="earlier-day", exists=True, to_dict=lambda: {
+            "image_count": 9, "input_tokens": 50, "output_tokens": 10, "cost_usd_micros": 40,
+        }),
+        SimpleNamespace(id="missing-day", exists=False, to_dict=lambda: None),
+    ]
+
+    with patch.object(quota_service, "_get_client", return_value=fake_client):
+        usage = quota_service.get_usage("test-user")
+
+    assert usage["today"]["images_used"] == 7
+    assert usage["today"]["chats_used"] == 3
+    assert usage["month"] == {"input_tokens": 150, "output_tokens": 30, "cost_usd_micros": 120}

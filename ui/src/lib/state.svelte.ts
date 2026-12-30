@@ -1,5 +1,5 @@
 import { tick } from "svelte";
-import type { UploadedImage, FramedImage, Message } from "./types.js";
+import type { UploadedImage, FramedImage, Message, Usage } from "./types.js";
 import { authState } from "$lib/auth.svelte.js";
 import { downscaleImageForUpload, mapWithConcurrency } from "$lib/appUtils.js";
 
@@ -25,6 +25,8 @@ export class AppState {
   uploadNotice = $state<string | null>(null);
   lightboxImage = $state<FramedImage | null>(null);
   inputMessage = $state("");
+  usage = $state<Usage | null>(null);
+  usageError = $state(false);
 
   messages = $state<Message[]>([
     {
@@ -167,6 +169,20 @@ export class AppState {
     await this.ensureOk(resp, fallbackError);
     const data = await resp.json();
     return data.response;
+  }
+
+  async loadUsage() {
+    this.usageError = false;
+    try {
+      const resp = await fetch(`${API_BASE_URL}/usage`, {
+        headers: await this.getAuthHeaders(),
+      });
+      await this.ensureOk(resp, "Failed to load usage");
+      this.usage = await resp.json();
+    } catch (error) {
+      console.error(error);
+      this.usageError = true;
+    }
   }
 
   async handleAnalyze(chatScrollRef: HTMLElement | null) {
