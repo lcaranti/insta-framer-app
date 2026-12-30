@@ -1,8 +1,11 @@
-google-adk
-Pillow
-google-cloud-storage      # Optional: for GCS artifact storage
-google-cloud-aiplatform   # Optional: for Vertex AI models
-google-generativeai       # Optional: for AI Studio modelspytest
-httpx
-pytest-asyncio
-firebase-admin
+google-adk>=2.0.0
+google-genai>=2.0.0
+Pillow>=12.0.0
+fastapi>=0.133.0
+uvicorn>=0.40.0
+python-multipart>=0.0.20
+firebase-admin>=7.0.0
+google-cloud-storage
+pytest>=9.0.0
+pytest-asyncio>=1.0.0
+httpx>=0.28.0

@@ -1,0 +1,17 @@
+{
+  "name": "Margy",
+  "short_name": "Margy",
+  "description": "Your AI Social Media Photography Assistant",
+  "theme_color": "#ffffff",
+  "background_color": "#ffffff",
+  "display": "standalone",
+  "start_url": "/",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -7,7 +7,6 @@ class AuthState {
   error = $state<string | null>(null);
 
   constructor() {
-    // Only run on client
     if (typeof window !== "undefined") {
       onAuthStateChanged(auth, (firebaseUser) => {
         this.user = firebaseUser;

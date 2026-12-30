@@ -1,10 +1,113 @@
-from typing import List
-from PIL import Image
-import io
 import base64
+import binascii
+import io
+import re
+import urllib.error
+import urllib.request
+from typing import List
 from uuid import uuid4
 
 from google.adk.tools import ToolContext
+from google.genai.types import Blob, Part
+from PIL import Image, ImageOps, UnidentifiedImageError
+
+CANVAS_WIDTH = 1080
+CANVAS_HEIGHT = 1350
+PADDING = 50
+UUID_PATTERN = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def _decode_bytes(data: bytes) -> Image.Image:
+    return ImageOps.exif_transpose(Image.open(io.BytesIO(data)))
+
+
+async def _load_single_image(tool_context: ToolContext, img_str: str) -> Image.Image | None:
+    try:
+        part = await tool_context.load_artifact(filename=img_str)
+        if part and part.inline_data:
+            return _decode_bytes(part.inline_data.data)
+    except (ValueError, OSError, UnidentifiedImageError):
+        pass
+
+    if img_str.startswith(("http://", "https://", "file://")):
+        if match := UUID_PATTERN.search(img_str):
+            try:
+                part = await tool_context.load_artifact(filename=match.group(0))
+                if part and part.inline_data:
+                    return _decode_bytes(part.inline_data.data)
+            except (ValueError, OSError, UnidentifiedImageError):
+                pass
+
+        try:
+            with urllib.request.urlopen(img_str) as response:
+                return _decode_bytes(response.read())
+        except (urllib.error.URLError, ValueError, OSError, UnidentifiedImageError):
+            pass
+
+    raw_b64 = img_str.split(",", 1)[1] if "," in img_str else img_str
+    missing_padding = len(raw_b64) % 4
+    if missing_padding:
+        raw_b64 += "=" * (4 - missing_padding)
+
+    try:
+        return _decode_bytes(base64.b64decode(raw_b64))
+    except (binascii.Error, ValueError, OSError, UnidentifiedImageError):
+        return None
+
+
+def _paste_full_frame(canvas: Image.Image, img: Image.Image) -> None:
+    img_ratio = img.width / img.height
+    canvas_ratio = CANVAS_WIDTH / CANVAS_HEIGHT
+
+    if img_ratio > canvas_ratio:
+        new_height = CANVAS_HEIGHT
+        new_width = int(new_height * img_ratio)
+    else:
+        new_width = CANVAS_WIDTH
+        new_height = int(new_width / img_ratio)
+
+    resized = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
+    left = (new_width - CANVAS_WIDTH) // 2
+    top = (new_height - CANVAS_HEIGHT) // 2
+    canvas.paste(resized, (-left, -top))
+
+
+def _paste_linear_stack(canvas: Image.Image, imgs: list[Image.Image]) -> None:
+    count = len(imgs)
+    is_horizontal = imgs[0].width >= imgs[0].height
+
+    if is_horizontal:
+        slot_width = CANVAS_WIDTH - 2 * PADDING
+        slot_height = (CANVAS_HEIGHT - (count + 1) * PADDING) // count
+        for idx, img in enumerate(imgs):
+            img.thumbnail((slot_width, slot_height), Image.Resampling.LANCZOS)
+            x = (CANVAS_WIDTH - img.width) // 2
+            slot_top = PADDING + idx * (slot_height + PADDING)
+            y = slot_top + (slot_height - img.height) // 2
+            canvas.paste(img, (x, y))
+    else:
+        slot_width = (CANVAS_WIDTH - (count + 1) * PADDING) // count
+        slot_height = CANVAS_HEIGHT - 2 * PADDING
+        for idx, img in enumerate(imgs):
+            img.thumbnail((slot_width, slot_height), Image.Resampling.LANCZOS)
+            slot_left = PADDING + idx * (slot_width + PADDING)
+            x = slot_left + (slot_width - img.width) // 2
+            y = (CANVAS_HEIGHT - img.height) // 2
+            canvas.paste(img, (x, y))
+
+
+def _paste_grid_2x2(canvas: Image.Image, imgs: list[Image.Image]) -> None:
+    cell_width = (CANVAS_WIDTH - 3 * PADDING) // 2
+    cell_height = (CANVAS_HEIGHT - 3 * PADDING) // 2
+
+    for idx, img in enumerate(imgs[:4]):
+        img.thumbnail((cell_width, cell_height), Image.Resampling.LANCZOS)
+        col, row = idx % 2, idx // 2
+        slot_x = PADDING + col * (cell_width + PADDING)
+        slot_y = PADDING + row * (cell_height + PADDING)
+        x = slot_x + (cell_width - img.width) // 2
+        y = slot_y + (cell_height - img.height) // 2
+        canvas.paste(img, (x, y))
 
 
 async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: bool = False) -> str:
@@ -26,216 +129,32 @@ async def frame_tool(tool_context: ToolContext, images: List[str], full_frame: b
     if not images:
         raise ValueError("At least one image is required for framing.")
 
-    decoded_images = []
-    for img_str in images:
-        # 1. Check if it's a direct artifact ID (UUID format or our hash format) by trying to load it
-        try:
-            part = await tool_context.load_artifact(filename=img_str)
-            if part and part.inline_data:
-                decoded_images.append(Image.open(io.BytesIO(part.inline_data.data)))
-                continue
-            else:
-                print(f"[frame_tool] load_artifact('{img_str}') returned part={part}, inline_data={getattr(part, 'inline_data', None) if part else 'N/A'}")
-        except Exception as e:
-            print(f"[frame_tool] load_artifact('{img_str}') raised: {type(e).__name__}: {e}")
-            
-        # 2. Check if it's a URL (e.g. from ADK upload)
-        if img_str.startswith('http') or img_str.startswith('file://'):
-            # Try to extract a UUID-like string from the URL which might be the artifact ID
-            # This is a heuristic.
-            try:
-                import re
-                uuid_pattern = r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
-                match = re.search(uuid_pattern, img_str)
-                if match:
-                    potential_id = match.group(0)
-                    part = await tool_context.load_artifact(filename=potential_id)
-                    if part and part.inline_data:
-                        decoded_images.append(Image.open(io.BytesIO(part.inline_data.data)))
-                        continue
-            except Exception:
-                pass
-            
-            # Fallback to downloading
-            try:
-                import urllib.request
-                with urllib.request.urlopen(img_str) as response:
-                    data = response.read()
-                    decoded_images.append(Image.open(io.BytesIO(data)))
-                continue
-            except Exception as e:
-                print(f"Failed to fetch image from URL {img_str}: {e}")
-                # Fallthrough to base64 check
-
-        # 3. Try base64
-        # Remove the data URL prefix (e.g., "data:image/png;base64,")
-        if "," in img_str:
-            img_str_clean = img_str.split(',')[1]
-        else:
-            img_str_clean = img_str
-        
-        # Add padding if needed
-        missing_padding = len(img_str_clean) % 4
-        if missing_padding:
-            img_str_clean += '=' * (4 - missing_padding)
-        
-        try:
-            decoded_images.append(Image.open(io.BytesIO(base64.b64decode(img_str_clean))))
-        except Exception as e:
-            # If it failed as base64, and we haven't loaded it yet, it's likely an invalid input
-            # or a very short string that looked like base64 but wasn't.
-            print(f"Failed to decode image string: {img_str[:50]}... Error: {e}")
-            continue
-
+    decoded_images = [
+        img for img_str in images if (img := await _load_single_image(tool_context, img_str)) is not None
+    ]
     if not decoded_images:
-        raise ValueError("No valid images could be decoded from the input. Please ensure inputs are valid artifact IDs, base64 strings, or accessible URLs.")
+        raise ValueError(
+            "No valid images could be decoded from the input. "
+            "Please ensure inputs are valid artifact IDs, base64 strings, or accessible URLs."
+        )
 
-    # Prevent visual clipping and padding distortion by enforcing consistent orientation
-    is_landscape_or_square = [img.width / img.height >= 1.0 for img in decoded_images]
-    if not (all(is_landscape_or_square) or not any(is_landscape_or_square)):
+    orientations = {img.width >= img.height for img in decoded_images}
+    if len(orientations) > 1:
         raise ValueError("All images must be either entirely horizontal/square or entirely vertical.")
 
-    # Canvas settings
-    CANVAS_WIDTH = 1080
-    CANVAS_HEIGHT = 1350
-    PADDING = 50
-    
-    output_image = Image.new('RGB', (CANVAS_WIDTH, CANVAS_HEIGHT), 'white')
-    
+    canvas = Image.new("RGB", (CANVAS_WIDTH, CANVAS_HEIGHT), "white")
+
     if full_frame:
-        # Use the first image and resize to fill the canvas (cover)
-        img = decoded_images[0]
-        img_ratio = img.width / img.height
-        canvas_ratio = CANVAS_WIDTH / CANVAS_HEIGHT
-        
-        if img_ratio > canvas_ratio:
-            # Image is wider than canvas
-            new_height = CANVAS_HEIGHT
-            new_width = int(new_height * img_ratio)
-        else:
-            # Image is taller than canvas
-            new_width = CANVAS_WIDTH
-            new_height = int(new_width / img_ratio)
-            
-        img = img.resize((new_width, new_height), Image.Resampling.LANCZOS)
-        
-        # Center crop
-        left = (new_width - CANVAS_WIDTH) // 2
-        top = (new_height - CANVAS_HEIGHT) // 2
-        output_image.paste(img, (-left, -top))
-        
+        _paste_full_frame(canvas, decoded_images[0])
+    elif len(decoded_images) <= 3:
+        _paste_linear_stack(canvas, decoded_images)
     else:
-        num_images = len(decoded_images)
-        
-        if num_images == 1:
-            # Center single image with padding
-            img = decoded_images[0]
-            target_width = CANVAS_WIDTH - 2 * PADDING
-            target_height = CANVAS_HEIGHT - 2 * PADDING
-            
-            img.thumbnail((target_width, target_height), Image.Resampling.LANCZOS)
-            
-            x = (CANVAS_WIDTH - img.width) // 2
-            y = (CANVAS_HEIGHT - img.height) // 2
-            output_image.paste(img, (x, y))
-            
-        elif num_images == 2:
-            is_horizontal = decoded_images[0].width / decoded_images[0].height >= 1.0
-            if is_horizontal:
-                img_height = (CANVAS_HEIGHT - 3 * PADDING) // 2
-                target_width = CANVAS_WIDTH - 2 * PADDING
-                
-                y_offset = PADDING
-                for img in decoded_images[:2]:
-                    img.thumbnail((target_width, img_height), Image.Resampling.LANCZOS)
-                    x = (CANVAS_WIDTH - img.width) // 2
-                    slot_y_center = y_offset + img_height // 2
-                    y = slot_y_center - img.height // 2
-                    output_image.paste(img, (x, y))
-                    y_offset += img_height + PADDING
-            else:
-                img_width = (CANVAS_WIDTH - 3 * PADDING) // 2
-                target_height = CANVAS_HEIGHT - 2 * PADDING
-                
-                x_offset = PADDING
-                for img in decoded_images[:2]:
-                    img.thumbnail((img_width, target_height), Image.Resampling.LANCZOS)
-                    slot_x_center = x_offset + img_width // 2
-                    x = slot_x_center - img.width // 2
-                    y = (CANVAS_HEIGHT - img.height) // 2
-                    output_image.paste(img, (x, y))
-                    x_offset += img_width + PADDING
+        _paste_grid_2x2(canvas, decoded_images)
 
-        elif num_images == 3:
-            is_horizontal = decoded_images[0].width / decoded_images[0].height >= 1.0
-            if is_horizontal:
-                img_height = (CANVAS_HEIGHT - 4 * PADDING) // 3
-                target_width = CANVAS_WIDTH - 2 * PADDING
-                
-                y_offset = PADDING
-                for img in decoded_images[:3]:
-                    img.thumbnail((target_width, img_height), Image.Resampling.LANCZOS)
-                    x = (CANVAS_WIDTH - img.width) // 2
-                    slot_y_center = y_offset + img_height // 2
-                    y = slot_y_center - img.height // 2
-                    output_image.paste(img, (x, y))
-                    y_offset += img_height + PADDING
-            else:
-                img_width = (CANVAS_WIDTH - 4 * PADDING) // 3
-                target_height = CANVAS_HEIGHT - 2 * PADDING
-                
-                x_offset = PADDING
-                for img in decoded_images[:3]:
-                    img.thumbnail((img_width, target_height), Image.Resampling.LANCZOS)
-                    slot_x_center = x_offset + img_width // 2
-                    x = slot_x_center - img.width // 2
-                    y = (CANVAS_HEIGHT - img.height) // 2
-                    output_image.paste(img, (x, y))
-                    x_offset += img_width + PADDING
-                
-        elif num_images >= 4:
-            # 2x2 Grid (take first 4)
-            cell_width = (CANVAS_WIDTH - 3 * PADDING) // 2
-            cell_height = (CANVAS_HEIGHT - 3 * PADDING) // 2
-            
-            positions = [
-                (PADDING, PADDING),
-                (PADDING * 2 + cell_width, PADDING),
-                (PADDING, PADDING * 2 + cell_height),
-                (PADDING * 2 + cell_width, PADDING * 2 + cell_height)
-            ]
-            
-            for i, img in enumerate(decoded_images[:4]):
-                img.thumbnail((cell_width, cell_height), Image.Resampling.LANCZOS)
-                
-                slot_x, slot_y = positions[i]
-                # Center in slot
-                x = slot_x + (cell_width - img.width) // 2
-                y = slot_y + (cell_height - img.height) // 2
-                
-                output_image.paste(img, (x, y))
-
-    # Save the output image to a byte buffer as a JPG
     img_byte_arr = io.BytesIO()
-    output_image.save(img_byte_arr, format='JPEG', quality=95)
-    img_bytes = img_byte_arr.getvalue()
+    canvas.save(img_byte_arr, format="JPEG", quality=95)
+    output_part = Part(inline_data=Blob(mime_type="image/jpeg", data=img_byte_arr.getvalue()))
 
-    # Save the resulting image to the artifact service using ToolContext
-    # We generate a UUID for the output artifact.
-    # Note: We construct a Part-like object or pass bytes directly if allowed. 
-    # Checking save_artifact signature usually it accepts 'artifact' which can be bytes or Part.
-    # If it expects a Part, we might need to construct one, but often bytes work or we can make a simple object.
-    # Let's try passing bytes first or constructing a minimal structure if needed.
-    # Actually, let's look at how we saved input: `await context.save_artifact(filename=..., artifact=part)`
-    # The `part` there was a `Part` object from the LLM request.
-    # If we pass bytes, ADK might wrap it. 
-    
-    from google.genai.types import Part, Blob
-    # Create a Part object for the image
-    # We need to know the mime type, JPEG here.
-    output_part = Part(inline_data=Blob(mime_type="image/jpeg", data=img_bytes))
-    
-    artifact_id = str(uuid4()) + ".jpg" # Adding extension makes it friendlier
+    artifact_id = f"{uuid4()}.jpg"
     await tool_context.save_artifact(filename=artifact_id, artifact=output_part)
-
     return f"Framed image saved as artifact with ID: {artifact_id}"

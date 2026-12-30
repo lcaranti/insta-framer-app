@@ -1,2 +1,6 @@
-- dockerize backend
-- make pretty
+- [x] Upgrade `google-adk` and `google-genai` to 2.x
+- [x] Default model to `gemini-3.5-flash-lite` (`GEMINI_MODEL`)
+- [x] Apply EXIF orientation transpose in `frame_tool.py` and `server.py`
+- [x] Fix `QuotaService` env loading order
+- [x] Configure static SvelteKit build + `firebase.json` `/api/**` rewrite
+- [x] Add `Dockerfile` and `.dockerignore`

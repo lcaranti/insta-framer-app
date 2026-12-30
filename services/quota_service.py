@@ -1,67 +1,106 @@
 import os
 from datetime import datetime, timezone
+
 from fastapi import HTTPException, status
 from firebase_admin import firestore
 
+
 class QuotaService:
-    def __init__(self):
-        self.db_name = os.environ.get("DATABASE_USAGE_LIMITS")
-        self.max_images = int(os.environ.get("MAX_IMAGES", "10"))
-        self.max_chat_invocations = int(os.environ.get("MAX_CHAT_INVOCATIONS", "30"))
+    @property
+    def db_name(self) -> str | None:
+        return os.environ.get("DATABASE_USAGE_LIMITS")
+
+    @property
+    def max_images(self) -> int:
+        return int(os.environ.get("MAX_IMAGES", "10"))
+
+    @property
+    def max_chat_invocations(self) -> int:
+        return int(os.environ.get("MAX_CHAT_INVOCATIONS", "30"))
+
+    @property
+    def max_global_images(self) -> int:
+        return int(os.environ.get("MAX_GLOBAL_DAILY_IMAGES", "200"))
+
+    @property
+    def max_global_chats(self) -> int:
+        return int(os.environ.get("MAX_GLOBAL_DAILY_CHATS", "300"))
 
     def _get_client(self) -> firestore.Client:
         if self.db_name:
-            return firestore.client(database_id=self.db_name)
-        return firestore.client()
+            client = firestore.client(database_id=self.db_name)
+        else:
+            client = firestore.client()
+        return client
 
-    def _get_doc_ref(self, uid: str) -> firestore.DocumentReference:
-        # Generate the YYYY-MM-DD string for the current UTC date
+    def _get_doc_ref(self, client: firestore.Client, uid: str) -> firestore.DocumentReference:
         date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        return self._get_client().collection("usage-limits").document(uid).collection("daily").document(date_str)
+        return client.collection("usage-limits").document(uid).collection("daily").document(date_str)
 
-    def check_quota(self, uid: str, check_images: bool = False, check_chats: bool = False) -> None:
-        """
-        Validates the user's daily quota for images or chat invocations.
-        Raises an HTTPException (429) if the limit is exceeded.
-        """
-        doc_ref = self._get_doc_ref(uid)
-        doc = doc_ref.get()
-        
-        if not doc.exists:
-            return
-            
-        data = doc.to_dict() or {}
-        
-        if check_images:
-            if data.get("image_count", 0) >= self.max_images:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Daily image upload quota exceeded."
-                )
+    def _get_global_doc_ref(self, client: firestore.Client) -> firestore.DocumentReference:
+        date_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        return client.collection("usage-limits").document("_global").collection("daily").document(date_str)
 
-        if check_chats:
-            if data.get("chat_count", 0) >= self.max_chat_invocations:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail="Daily chat quota exceeded."
-                )
+    def _validate_limits(
+        self,
+        global_data: dict[str, int],
+        user_data: dict[str, int],
+        image_count: int,
+        chat_count: int,
+    ) -> None:
+        if image_count > 0 and global_data.get("image_count", 0) + image_count > self.max_global_images:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Global daily image upload limit reached. Please try again tomorrow.",
+            )
+        elif chat_count > 0 and global_data.get("chat_count", 0) + chat_count > self.max_global_chats:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Global daily AI limit reached. Please try again tomorrow.",
+            )
+        elif image_count > 0 and user_data.get("image_count", 0) + image_count > self.max_images:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Daily image upload quota exceeded.",
+            )
+        elif chat_count > 0 and user_data.get("chat_count", 0) + chat_count > self.max_chat_invocations:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Daily chat quota exceeded.",
+            )
 
-    def increment_quota(self, uid: str, image_count: int = 0, chat_count: int = 0) -> None:
-        """
-        Atomically increments the usage counts for a user's daily quota.
-        """
-        if image_count == 0 and chat_count == 0:
-            return
-            
-        doc_ref = self._get_doc_ref(uid)
-        updates = {}
-        
-        if image_count > 0:
-            updates["image_count"] = firestore.Increment(image_count)
-        if chat_count > 0:
-            updates["chat_count"] = firestore.Increment(chat_count)
-            
-        doc_ref.set(updates, merge=True)
+    def reserve_quota(self, uid: str, image_count: int = 0, chat_count: int = 0) -> None:
+        """Atomically checks and increments per-user and global daily quotas."""
+        if image_count > 0 or chat_count > 0:
+            client = self._get_client()
+            user_ref = self._get_doc_ref(client, uid)
+            global_ref = self._get_global_doc_ref(client)
 
-# Application-wide instance
+            # Firestore transactions use optimistic concurrency control so concurrent
+            # requests cannot slip past daily or global spend caps (TOCTOU prevention).
+            @firestore.transactional
+            def _reserve_in_transaction(transaction: firestore.Transaction) -> None:
+                global_snapshot = global_ref.get(transaction=transaction)
+                user_snapshot = user_ref.get(transaction=transaction)
+
+                global_data = (global_snapshot.to_dict() or {}) if global_snapshot.exists else {}
+                user_data = (user_snapshot.to_dict() or {}) if user_snapshot.exists else {}
+
+                self._validate_limits(global_data, user_data, image_count, chat_count)
+
+                user_updates: dict[str, int] = {}
+                global_updates: dict[str, int] = {}
+                if image_count > 0:
+                    user_updates["image_count"] = user_data.get("image_count", 0) + image_count
+                    global_updates["image_count"] = global_data.get("image_count", 0) + image_count
+                if chat_count > 0:
+                    user_updates["chat_count"] = user_data.get("chat_count", 0) + chat_count
+                    global_updates["chat_count"] = global_data.get("chat_count", 0) + chat_count
+
+                transaction.set(user_ref, user_updates, merge=True)
+                transaction.set(global_ref, global_updates, merge=True)
+
+            _reserve_in_transaction(client.transaction())
+
+
 quota_service = QuotaService()

@@ -18,6 +18,5 @@ export const googleProvider = new GoogleAuthProvider();
 
 export let analytics: Analytics | null = null;
 if (typeof window !== "undefined") {
-  // Only initialize analytics on the client-side
   analytics = getAnalytics(app);
 }

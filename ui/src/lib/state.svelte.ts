@@ -2,7 +2,12 @@ import { tick } from "svelte";
 import type { UploadedImage, FramedImage, Message } from "./types.js";
 import { authState } from "$lib/auth.svelte.js";
 
-const API_BASE_URL = "http://localhost:8000/api";
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ||
+  (import.meta.env.DEV ? "http://localhost:8000/api" : "/api");
+
+const ARTIFACT_ID_REGEX = /artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g;
+const MARKDOWN_IMG_REGEX = /!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g;
 
 export class AppState {
   chatOpen = $state(false);
@@ -48,7 +53,7 @@ export class AppState {
     const img = this.uploadedImages.find((i) => i.id === id);
     if (img) URL.revokeObjectURL(img.previewUrl);
     this.uploadedImages = this.uploadedImages.filter((i) => i.id !== id);
-    
+
     const newRatios = { ...this.aspectRatios };
     delete newRatios[id];
     this.aspectRatios = newRatios;
@@ -69,13 +74,67 @@ export class AppState {
     }
   }
 
+  private async getAuthHeaders(includeJson = false): Promise<HeadersInit> {
+    const token = await authState.user?.getIdToken();
+    const headers: Record<string, string> = {};
+    if (includeJson) headers["Content-Type"] = "application/json";
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    return headers;
+  }
+
+  private async ensureOk(resp: Response, fallbackMessage: string): Promise<void> {
+    if (resp.ok) return;
+    if (resp.status === 401) {
+      await authState.logout();
+      throw new Error("UNAUTHORIZED");
+    }
+    if (resp.status === 429) {
+      throw new Error("QUOTA_EXCEEDED");
+    }
+    throw new Error(fallbackMessage);
+  }
+
+  private parseFramedResponse(rawResponse: string): {
+    framedImages: FramedImage[];
+    cleanedResponse: string;
+  } {
+    const framedImages: FramedImage[] = [];
+    const matches = [
+      ...rawResponse.matchAll(ARTIFACT_ID_REGEX),
+      ...rawResponse.matchAll(MARKDOWN_IMG_REGEX),
+    ];
+
+    for (const match of matches) {
+      const filename = match[1].replace("file://", "").split("/").pop() || "";
+      if (filename && !framedImages.some((img) => img.label === filename)) {
+        framedImages.push({
+          id: `framed-${Date.now()}-${filename}`,
+          url: `${API_BASE_URL}/artifacts/${filename}`,
+          label: filename,
+        });
+      }
+    }
+
+    const cleanedResponse = rawResponse
+      .replace(ARTIFACT_ID_REGEX, "")
+      .replace(MARKDOWN_IMG_REGEX, "")
+      .trim();
+
+    return { framedImages, cleanedResponse };
+  }
+
+  private formatErrorMessage(error: unknown, defaultText: string, quotaText: string): string {
+    const code = error instanceof Error ? error.message : "";
+    if (code === "QUOTA_EXCEEDED") return quotaText;
+    if (code === "UNAUTHORIZED") return "⚠️ **Session Expired**\nPlease sign in again.";
+    return defaultText;
+  }
+
   async handleAnalyze(chatScrollRef: HTMLElement | null) {
     if (this.uploadedImages.length === 0 || this.isProcessing) return;
 
     this.isProcessing = true;
     this.framedImages = [];
-
-    let promptSuffix = "Please analyze and frame these images for Instagram.";
 
     try {
       const formData = new FormData();
@@ -83,88 +142,33 @@ export class AppState {
         formData.append("files", img.file);
       }
 
-      const token = await authState.user?.getIdToken();
-      const headers: HeadersInit = token ? { "Authorization": `Bearer ${token}` } : {};
-
       const uploadResp = await fetch(`${API_BASE_URL}/upload`, {
         method: "POST",
-        headers,
+        headers: await this.getAuthHeaders(),
         body: formData,
       });
-
-      if (!uploadResp.ok) {
-        if (uploadResp.status === 401) {
-          await authState.logout();
-          throw new Error("UNAUTHORIZED");
-        }
-        throw new Error("Failed to upload files");
-      }
+      await this.ensureOk(uploadResp, "Failed to upload files");
       const uploadData = await uploadResp.json();
-      promptSuffix = uploadData.message;
 
-      const sysMsgId = `sys-${Date.now()}`;
       this.messages.push({
-        id: sysMsgId,
+        id: `sys-${Date.now()}`,
         role: "user",
         content: `Analyzing ${this.uploadedImages.length} image(s)...`,
         timestamp: new Date(),
       });
       this.scrollChatToBottom(chatScrollRef);
 
-      const chatHeaders: HeadersInit = { "Content-Type": "application/json" };
-      if (token) chatHeaders["Authorization"] = `Bearer ${token}`;
-
       const chatResp = await fetch(`${API_BASE_URL}/chat`, {
         method: "POST",
-        headers: chatHeaders,
-        body: JSON.stringify({ message: promptSuffix }),
+        headers: await this.getAuthHeaders(true),
+        body: JSON.stringify({ message: uploadData.message }),
       });
-
-      if (!chatResp.ok) {
-        if (chatResp.status === 401) {
-          await authState.logout();
-          throw new Error("UNAUTHORIZED");
-        }
-        if (chatResp.status === 429) throw new Error("QUOTA_EXCEEDED");
-        throw new Error("Failed to process images");
-      }
+      await this.ensureOk(chatResp, "Failed to process images");
 
       const chatData = await chatResp.json();
-      const rawResponse = chatData.response;
+      const { framedImages, cleanedResponse } = this.parseFramedResponse(chatData.response);
 
-      const newFramedImages: FramedImage[] = [];
-
-      const artifactMatches = [
-        ...rawResponse.matchAll(
-          /artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g,
-        ),
-      ];
-      const markdownMatches = [
-        ...rawResponse.matchAll(
-          /!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g,
-        ),
-      ];
-
-      const allMatches = [...artifactMatches, ...markdownMatches];
-
-      for (const match of allMatches) {
-        const filename = match[1].replace("file://", "").split("/").pop() || "";
-        if (filename && !newFramedImages.some(img => img.label === filename)) {
-          newFramedImages.push({
-            id: `framed-${Date.now()}-${filename}`,
-            url: `${API_BASE_URL}/artifacts/${filename}`,
-            label: filename,
-          });
-        }
-      }
-
-      const cleanedResponse = rawResponse
-        .replace(/artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g, "")
-        .replace(/!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g, "")
-        .trim();
-
-      this.framedImages = newFramedImages;
-
+      this.framedImages = framedImages;
       this.messages.push({
         id: `msg-${Date.now()}`,
         role: "assistant",
@@ -173,26 +177,23 @@ export class AppState {
           `Done. Finished processing ${this.uploadedImages.length} image(s).`,
         timestamp: new Date(),
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error(error);
-      let errorMsg = "Sorry, I encountered an error communicating with the backend.";
-      if (error.message === "QUOTA_EXCEEDED") {
-        errorMsg = "⚠️ **High Demand**\nI've temporarily reached my AI limit. Please try again soon.";
-      } else if (error.message === "UNAUTHORIZED") {
-        errorMsg = "⚠️ **Session Expired**\nPlease sign in again.";
-      }
-
       this.messages.push({
         id: `err-${Date.now()}`,
         role: "assistant",
-        content: errorMsg,
+        content: this.formatErrorMessage(
+          error,
+          "Sorry, I encountered an error communicating with the backend.",
+          "⚠️ **High Demand**\nI've temporarily reached my AI limit. Please try again soon.",
+        ),
         timestamp: new Date(),
       });
     } finally {
       this.isProcessing = false;
       this.scrollChatToBottom(chatScrollRef);
       if (!this.isMobile) {
-        this.chatOpen = true; 
+        this.chatOpen = true;
       }
     }
   }
@@ -212,60 +213,18 @@ export class AppState {
     this.scrollChatToBottom(chatScrollRef);
 
     try {
-      const token = await authState.user?.getIdToken();
-      const headers: HeadersInit = { "Content-Type": "application/json" };
-      if (token) headers["Authorization"] = `Bearer ${token}`;
-
       const chatResp = await fetch(`${API_BASE_URL}/chat`, {
         method: "POST",
-        headers,
+        headers: await this.getAuthHeaders(true),
         body: JSON.stringify({ message: userMessageStr }),
       });
-
-      if (!chatResp.ok) {
-        if (chatResp.status === 401) {
-          await authState.logout();
-          throw new Error("UNAUTHORIZED");
-        }
-        if (chatResp.status === 429) throw new Error("QUOTA_EXCEEDED");
-        throw new Error("Failed to send message");
-      }
+      await this.ensureOk(chatResp, "Failed to send message");
 
       const chatData = await chatResp.json();
-      let rawResponse = chatData.response;
-      const newFramedImages: FramedImage[] = [];
+      const { framedImages, cleanedResponse } = this.parseFramedResponse(chatData.response);
 
-      const artifactMatches = [
-        ...rawResponse.matchAll(
-          /artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g,
-        ),
-      ];
-      const markdownMatches = [
-        ...rawResponse.matchAll(
-          /!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g,
-        ),
-      ];
-
-      const allMatches = [...artifactMatches, ...markdownMatches];
-
-      for (const match of allMatches) {
-        const filename = match[1].replace("file://", "").split("/").pop() || "";
-        if (filename && !newFramedImages.some(img => img.label === filename)) {
-          newFramedImages.push({
-            id: `framed-${Date.now()}-${filename}`,
-            url: `${API_BASE_URL}/artifacts/${filename}`,
-            label: filename,
-          });
-        }
-      }
-
-      const cleanedResponse = rawResponse
-        .replace(/artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g, "")
-        .replace(/!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g, "")
-        .trim();
-
-      if (newFramedImages.length > 0) {
-        this.framedImages = [...newFramedImages, ...this.framedImages];
+      if (framedImages.length > 0) {
+        this.framedImages = [...framedImages, ...this.framedImages];
       }
 
       this.messages.push({
@@ -274,19 +233,16 @@ export class AppState {
         content: cleanedResponse,
         timestamp: new Date(),
       });
-    } catch (error: any) {
+    } catch (error) {
       console.error(error);
-      let errorMsg = "Sorry, an error occurred.";
-      if (error.message === "QUOTA_EXCEEDED") {
-        errorMsg = "⚠️ **High Demand**\nPlease try again soon.";
-      } else if (error.message === "UNAUTHORIZED") {
-        errorMsg = "⚠️ **Session Expired**\nPlease sign in again.";
-      }
-
       this.messages.push({
         id: `err-${Date.now()}`,
         role: "assistant",
-        content: errorMsg,
+        content: this.formatErrorMessage(
+          error,
+          "Sorry, an error occurred.",
+          "⚠️ **High Demand**\nPlease try again soon.",
+        ),
         timestamp: new Date(),
       });
     } finally {
@@ -296,7 +252,8 @@ export class AppState {
   }
 
   handleGenerateCaption(chatScrollRef: HTMLElement | null) {
-    this.inputMessage = "Please generate a short, professional Instagram caption and relevant hashtags for these framed images.";
+    this.inputMessage =
+      "Please generate a short, professional Instagram caption and relevant hashtags for these framed images.";
     this.chatOpen = true;
     this.handleSendMessage(chatScrollRef);
   }

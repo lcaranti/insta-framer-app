@@ -1,29 +1,34 @@
 import hashlib
-from typing import List
-from google.adk.agents.llm_agent import Agent
+import os
 from google.adk.agents.callback_context import CallbackContext
-from google.adk.agents import LiveRequest
+from google.adk.agents.llm_agent import Agent
+from google.adk.models import LlmRequest, LlmResponse
 from google.genai.types import Part
+
 from .tools.frame_tool import frame_tool
 
 
-async def _handle_image_upload(part: Part, callback_context: CallbackContext, existing_artifacts: set) -> List[Part]:
+async def _handle_image_upload(
+    part: Part,
+    callback_context: CallbackContext,
+    existing_artifacts: set[str],
+) -> list[Part]:
     artifact_id = _make_artifact_id(part)
 
-    # KEY: only save if not already stored — prevents re-saving on every LLM call
+    # Deduplicate saves across multi-turn requests when ADK replays session history.
     if artifact_id not in existing_artifacts:
         await callback_context.save_artifact(filename=artifact_id, artifact=part)
         existing_artifacts.add(artifact_id)
 
-    # Use type(part) to dynamically instantiate the correct Part class (handles test fakes seamlessly)
     return [
         type(part)(text=f"[Uploaded Image] artifact_id: {artifact_id}"),
-        part,  # Keep inline so LLM can also visually see it
+        part,
     ]
 
+
 def _make_artifact_id(part: Part) -> str:
-    """Stable hash-based ID derived from content — same image = same ID."""
-    name = getattr(part.inline_data, 'display_name', "image") or "image"
+    """Derives a deterministic artifact ID from content so identical uploads deduplicate."""
+    name = getattr(part.inline_data, "display_name", "image") or "image"
     data = part.inline_data.data
     digest = hashlib.sha256(name.encode() + data).hexdigest()[:16]
     ext = part.inline_data.mime_type.split("/")[-1]
@@ -31,34 +36,30 @@ def _make_artifact_id(part: Part) -> str:
 
 
 async def before_model_callback(
-    callback_context: CallbackContext, llm_request: LiveRequest
-) -> None:
-    """Intercept LLM request: save new image uploads as artifacts, inject artifact ID as text."""
+    callback_context: CallbackContext,
+    llm_request: LlmRequest,
+) -> LlmResponse | None:
     existing_artifacts = set(await callback_context.list_artifacts())
 
     for content in llm_request.contents:
-        if not content.parts:
-            continue
-
-        modified_parts = []
-        for part in content.parts:
-            if getattr(part, 'inline_data', None):
-                processed = await _handle_image_upload(part, callback_context, existing_artifacts)
-            else:
-                processed = [part]
-            modified_parts.extend(processed)
-
-        content.parts = modified_parts
+        if content.parts:
+            modified_parts: list[Part] = []
+            for part in content.parts:
+                if getattr(part, "inline_data", None):
+                    modified_parts.extend(await _handle_image_upload(part, callback_context, existing_artifacts))
+                else:
+                    modified_parts.append(part)
+            content.parts = modified_parts
 
 
 class InstaFramerAgent(Agent):
-    """Custom agent class to ensure correct app name inference by ADK."""
     pass
 
+
 root_agent = InstaFramerAgent(
-    model='gemini-3-flash-preview',
-    name='root_agent',
-    description='A helpful assistant for user questions.',
+    model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+    name="root_agent",
+    description="A helpful assistant for user questions.",
     instruction="""
 You are a helpful social media assistant/artist to help me organize my photography posts on my instagram account. 
 Your task is to take as input a set of images, and create an engaging post. 
@@ -76,5 +77,5 @@ When you get a list of images, do the following:
 6. If the user explicitly asks for a caption or hashtags, generate a simple, short, professional Instagram caption and relevant hashtags for the images you just framed.
     """,
     tools=[frame_tool],
-    before_model_callback=before_model_callback
+    before_model_callback=before_model_callback,
 )
