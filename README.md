@@ -1,6 +1,6 @@
 # Margy
 
-Instagram photo curator and carousel framer built with FastAPI, Google ADK, Gemini, and SvelteKit.
+Instagram photo curator and carousel framer built with FastAPI, Google GenAI, Gemini, and SvelteKit.
 
 ## Local Development
 

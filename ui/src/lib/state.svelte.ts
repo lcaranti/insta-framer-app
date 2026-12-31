@@ -1,23 +1,42 @@
 import { tick } from "svelte";
-import type { UploadedImage, FramedImage, Message, Usage } from "./types.js";
+import type {
+  FramedImage,
+  HistoryTurn,
+  ImageMeta,
+  Message,
+  PageLayout,
+  UploadedImage,
+  Usage,
+} from "./types.js";
 import { authState } from "$lib/auth.svelte.js";
-import { downscaleImageForUpload, mapWithConcurrency } from "$lib/appUtils.js";
+import { mapWithConcurrency } from "$lib/appUtils.js";
+import {
+  prepareThumbnailForChat,
+  renderFramedPage,
+  type PreparedChatImage,
+} from "$lib/framer.js";
 
-const UPLOAD_CONCURRENCY = 3;
+const THUMBNAIL_CONCURRENCY = 3;
+const MAX_CHAT_HISTORY_TURNS = 20;
 export const MAX_WORKSPACE_IMAGES = 16;
 
 const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ||
   (import.meta.env.DEV ? "http://localhost:8000/api" : "/api");
 
-const ARTIFACT_ID_REGEX = /artifact_id:\s*([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)/g;
-const MARKDOWN_IMG_REGEX = /!\[.*?\]\(([a-zA-Z0-9_\-]+\.[a-zA-Z0-9]+)\)/g;
+type ChatApiResponse = {
+  feedback: string;
+  pages: PageLayout[];
+};
 
 export class AppState {
   chatOpen = $state(false);
   isMobile = $state(false);
   uploadedImages = $state<UploadedImage[]>([]);
   framedImages = $state<FramedImage[]>([]);
+  currentPages = $state<PageLayout[]>([]);
+  knownImages = $state<ImageMeta[]>([]);
+  chatHistory = $state<HistoryTurn[]>([]);
   isProcessing = $state(false);
   isUploading = $state(false);
   isSending = $state(false);
@@ -43,6 +62,17 @@ export class AppState {
 
   toggleChat() {
     this.chatOpen = !this.chatOpen;
+  }
+
+  private setFramedImages(next: FramedImage[]) {
+    for (const img of this.framedImages) {
+      if (img.url.startsWith("blob:")) {
+        URL.revokeObjectURL(img.url);
+      }
+    }
+    this.lightboxImage = null;
+    this.framedAspectRatios = {};
+    this.framedImages = next;
   }
 
   handleFilesSelected(files: FileList | File[]) {
@@ -72,6 +102,7 @@ export class AppState {
     const img = this.uploadedImages.find((i) => i.id === id);
     if (img) URL.revokeObjectURL(img.previewUrl);
     this.uploadedImages = this.uploadedImages.filter((i) => i.id !== id);
+    this.knownImages = this.knownImages.filter((meta) => meta.id !== id);
     this.uploadNotice = null;
 
     const newRatios = { ...this.aspectRatios };
@@ -82,9 +113,11 @@ export class AppState {
   handleClearAll() {
     this.uploadedImages.forEach((img) => URL.revokeObjectURL(img.previewUrl));
     this.uploadedImages = [];
-    this.framedImages = [];
+    this.setFramedImages([]);
+    this.currentPages = [];
+    this.knownImages = [];
+    this.chatHistory = [];
     this.aspectRatios = {};
-    this.framedAspectRatios = {};
     this.uploadNotice = null;
   }
 
@@ -118,35 +151,6 @@ export class AppState {
     }
   }
 
-  private parseFramedResponse(rawResponse: string): {
-    framedImages: FramedImage[];
-    cleanedResponse: string;
-  } {
-    const framedImages: FramedImage[] = [];
-    const matches = [
-      ...rawResponse.matchAll(ARTIFACT_ID_REGEX),
-      ...rawResponse.matchAll(MARKDOWN_IMG_REGEX),
-    ];
-
-    for (const match of matches) {
-      const filename = match[1].replace("file://", "").split("/").pop() || "";
-      if (filename && !framedImages.some((img) => img.label === filename)) {
-        framedImages.push({
-          id: `framed-${Date.now()}-${filename}`,
-          url: `${API_BASE_URL}/artifacts/${filename}`,
-          label: filename,
-        });
-      }
-    }
-
-    const cleanedResponse = rawResponse
-      .replace(ARTIFACT_ID_REGEX, "")
-      .replace(MARKDOWN_IMG_REGEX, "")
-      .trim();
-
-    return { framedImages, cleanedResponse };
-  }
-
   private formatErrorMessage(error: unknown, defaultText: string, quotaText: string): string {
     const code = error instanceof Error ? error.message : "";
     let message = defaultText;
@@ -160,15 +164,59 @@ export class AppState {
     return message;
   }
 
-  private async sendChat(message: string, fallbackError: string): Promise<string> {
+  private async sendChat(
+    payload: {
+      message: string;
+      history: HistoryTurn[];
+      images: PreparedChatImage[];
+      known_images: ImageMeta[];
+      current_pages: PageLayout[];
+    },
+    fallbackError: string,
+  ): Promise<ChatApiResponse> {
     const resp = await fetch(`${API_BASE_URL}/chat`, {
       method: "POST",
       headers: await this.getAuthHeaders(true),
-      body: JSON.stringify({ message }),
+      body: JSON.stringify(payload),
     });
     await this.ensureOk(resp, fallbackError);
-    const data = await resp.json();
-    return data.response;
+    return await resp.json();
+  }
+
+  private async renderPagesLocally(pages: PageLayout[]): Promise<FramedImage[]> {
+    const fileById = new Map<string, File>();
+    for (const img of this.uploadedImages) {
+      fileById.set(img.id, img.file);
+    }
+
+    const rendered: FramedImage[] = [];
+    const batchTs = Date.now();
+
+    // Render sequentially so only one full-resolution page canvas exists at a time.
+    for (let i = 0; i < pages.length; i += 1) {
+      this.agentStatus = `Framing pages (${i + 1}/${pages.length})...`;
+      const page = pages[i];
+      const blob = await renderFramedPage(page, fileById);
+      const pageNum = String(i + 1).padStart(2, "0");
+      const suffix = i === 0 && page.full_frame ? "-cover" : "";
+      const label = `page-${pageNum}${suffix}.jpg`;
+      rendered.push({
+        id: `framed-${batchTs}-${pageNum}`,
+        url: URL.createObjectURL(blob),
+        label,
+      });
+    }
+
+    return rendered;
+  }
+
+  private appendHistory(userText: string, modelText: string) {
+    const next: HistoryTurn[] = [
+      ...this.chatHistory,
+      { role: "user", text: userText },
+      { role: "model", text: modelText },
+    ];
+    this.chatHistory = next.slice(-MAX_CHAT_HISTORY_TURNS);
   }
 
   warmupBackend() {
@@ -193,70 +241,70 @@ export class AppState {
   async handleAnalyze(chatScrollRef: HTMLElement | null) {
     if (this.uploadedImages.length > 0 && !this.isProcessing) {
       this.isProcessing = true;
-      this.framedImages = [];
+      this.setFramedImages([]);
+      this.currentPages = [];
+      this.chatHistory = [];
       const total = this.uploadedImages.length;
-      let uploadedCount = 0;
-      this.agentStatus = `Uploading photos (0/${total})...`;
+      let preparedCount = 0;
+      this.agentStatus = `Preparing photos (0/${total})...`;
       if (!this.isMobile) {
         this.chatOpen = true;
       }
 
       try {
-        const authHeaders = await this.getAuthHeaders();
-
-        // Upload one downscaled image per request (capped at 3 concurrent) to stay
-        // under Cloud Run's 32 MiB body limit and 1 GiB memory ceiling.
-        const perImageTags = await mapWithConcurrency(
+        const preparedImages = await mapWithConcurrency(
           this.uploadedImages,
-          UPLOAD_CONCURRENCY,
+          THUMBNAIL_CONCURRENCY,
           async (img) => {
-            const preparedFile = await downscaleImageForUpload(img.file);
-            const formData = new FormData();
-            formData.append("files", preparedFile);
-
-            const uploadResp = await fetch(`${API_BASE_URL}/upload`, {
-              method: "POST",
-              headers: authHeaders,
-              body: formData,
-            });
-            await this.ensureOk(uploadResp, "Failed to upload files");
-            const uploadData = await uploadResp.json();
-            uploadedCount += 1;
-            this.agentStatus = `Uploading photos (${uploadedCount}/${total})...`;
-            const tags: string[] = [];
-            for (const item of uploadData.results || []) {
-              if (item?.artifact_id) {
-                tags.push(`[Uploaded Image] artifact_id: ${item.artifact_id}`);
-              }
-            }
-            return tags;
+            const thumb = await prepareThumbnailForChat(img.file, img.id);
+            preparedCount += 1;
+            this.agentStatus = `Preparing photos (${preparedCount}/${total})...`;
+            return thumb;
           },
         );
-        const uploadTags = perImageTags.flat();
-        this.agentStatus = null;
 
-        const chatMessage =
-          "Please include this exact text in your message to use the images:\n" +
-          uploadTags.join("\n");
+        const knownMeta: ImageMeta[] = preparedImages.map((img) => ({
+          id: img.id,
+          filename: img.filename,
+          orientation: img.orientation,
+        }));
+        this.knownImages = knownMeta;
 
+        const promptText =
+          "Analyze and curate these uploaded photos into an Instagram carousel.";
         this.messages.push({
           id: `sys-${Date.now()}`,
           role: "user",
-          content: `Analyzing ${this.uploadedImages.length} image(s)...`,
+          content: `Analyzing ${total} image(s)...`,
           timestamp: new Date(),
         });
         this.scrollChatToBottom(chatScrollRef);
 
-        const rawResponse = await this.sendChat(chatMessage, "Failed to process images");
-        const { framedImages, cleanedResponse } = this.parseFramedResponse(rawResponse);
+        this.agentStatus = "Curating carousel...";
+        const data = await this.sendChat(
+          {
+            message: promptText,
+            history: [],
+            images: preparedImages,
+            known_images: knownMeta,
+            current_pages: [],
+          },
+          "Failed to process images",
+        );
 
-        this.framedImages = framedImages;
+        if (data.pages.length > 0) {
+          const framed = await this.renderPagesLocally(data.pages);
+          this.setFramedImages(framed);
+          this.currentPages = data.pages;
+        }
+
+        const feedback =
+          data.feedback || `Done. Finished processing ${total} image(s).`;
+        this.appendHistory(promptText, feedback);
         this.messages.push({
           id: `msg-${Date.now()}`,
           role: "assistant",
-          content:
-            cleanedResponse ||
-            `Done. Finished processing ${this.uploadedImages.length} image(s).`,
+          content: feedback,
           timestamp: new Date(),
         });
       } catch (error) {
@@ -296,17 +344,28 @@ export class AppState {
       this.scrollChatToBottom(chatScrollRef);
 
       try {
-        const rawResponse = await this.sendChat(userMessageStr, "Failed to send message");
-        const { framedImages, cleanedResponse } = this.parseFramedResponse(rawResponse);
+        const data = await this.sendChat(
+          {
+            message: userMessageStr,
+            history: this.chatHistory.slice(-MAX_CHAT_HISTORY_TURNS),
+            images: [],
+            known_images: this.knownImages,
+            current_pages: this.currentPages,
+          },
+          "Failed to send message",
+        );
 
-        if (framedImages.length > 0) {
-          this.framedImages = [...framedImages, ...this.framedImages];
+        if (data.pages.length > 0) {
+          const framed = await this.renderPagesLocally(data.pages);
+          this.setFramedImages(framed);
+          this.currentPages = data.pages;
         }
 
+        this.appendHistory(userMessageStr, data.feedback);
         this.messages.push({
           id: `msg-${Date.now()}`,
           role: "assistant",
-          content: cleanedResponse,
+          content: data.feedback,
           timestamp: new Date(),
         });
       } catch (error) {

@@ -1,8 +1,7 @@
 FROM python:3.12-slim
 
 ENV PYTHONUNBUFFERED=1 \
-    PORT=8080 \
-    UPLOAD_DIR=/tmp/uploads
+    PORT=8080
 
 WORKDIR /app
 
@@ -15,8 +14,7 @@ COPY services/ ./services/
 
 RUN python -m compileall -q services \
     && useradd --create-home --shell /bin/bash appuser \
-    && mkdir -p /tmp/uploads \
-    && chown -R appuser:appuser /app /tmp/uploads
+    && chown -R appuser:appuser /app
 
 USER appuser
 
