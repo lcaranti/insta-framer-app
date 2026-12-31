@@ -322,10 +322,8 @@ export class AppState {
       } finally {
         this.isProcessing = false;
         this.agentStatus = null;
+        this.chatOpen = true;
         this.scrollChatToBottom(chatScrollRef);
-        if (!this.isMobile) {
-          this.chatOpen = true;
-        }
       }
     }
   }
