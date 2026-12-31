@@ -42,16 +42,25 @@ export function computeJustifiedRows(
 
 export async function downloadImage(url: string, filename: string) {
   try {
-    const response = await fetch(url);
-    const blob = await response.blob();
-    const blobUrl = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = blobUrl;
-    a.download = filename || "framed-image.png";
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(blobUrl);
+    if (url.startsWith("blob:")) {
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename || "framed-image.jpg";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    } else {
+      const response = await fetch(url);
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = filename || "framed-image.jpg";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(blobUrl);
+    }
   } catch (error) {
     console.error("Download failed:", error);
   }
@@ -59,55 +68,6 @@ export async function downloadImage(url: string, filename: string) {
 
 export function formatTime(date: Date) {
   return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-}
-
-const MAX_UPLOAD_DIMENSION = 2560;
-const UPLOAD_JPEG_QUALITY = 0.92;
-const SKIP_RESIZE_MAX_BYTES = 4 * 1024 * 1024;
-
-export async function downscaleImageForUpload(
-  file: File,
-  maxDimension = MAX_UPLOAD_DIMENSION,
-  quality = UPLOAD_JPEG_QUALITY,
-): Promise<File> {
-  let result = file;
-  let bitmap: ImageBitmap | null = null;
-
-  try {
-    bitmap = await createImageBitmap(file);
-    const longestSide = Math.max(bitmap.width, bitmap.height);
-    const needsResize = longestSide > maxDimension || file.size > SKIP_RESIZE_MAX_BYTES;
-
-    if (needsResize) {
-      const scale = longestSide > maxDimension ? maxDimension / longestSide : 1;
-      const targetWidth = Math.max(1, Math.round(bitmap.width * scale));
-      const targetHeight = Math.max(1, Math.round(bitmap.height * scale));
-
-      const canvas = document.createElement("canvas");
-      canvas.width = targetWidth;
-      canvas.height = targetHeight;
-      const ctx = canvas.getContext("2d");
-
-      if (ctx) {
-        ctx.drawImage(bitmap, 0, 0, targetWidth, targetHeight);
-        const blob = await new Promise<Blob | null>((resolve) =>
-          canvas.toBlob(resolve, "image/jpeg", quality),
-        );
-        if (blob) {
-          const baseName = file.name.replace(/\.[^.]+$/, "") || "image";
-          result = new File([blob], `${baseName}.jpg`, { type: "image/jpeg" });
-        }
-      }
-    }
-  } catch (error) {
-    console.warn("Client-side image downscale skipped, uploading original:", error);
-  } finally {
-    if (bitmap) {
-      bitmap.close();
-    }
-  }
-
-  return result;
 }
 
 export async function mapWithConcurrency<T, R>(

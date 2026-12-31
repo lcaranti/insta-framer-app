@@ -1,3 +1,21 @@
+export type Orientation = "horizontal" | "vertical";
+
+export type PageLayout = {
+  full_frame: boolean;
+  images: string[];
+};
+
+export type ImageMeta = {
+  id: string;
+  filename: string;
+  orientation: Orientation;
+};
+
+export type HistoryTurn = {
+  role: "user" | "model";
+  text: string;
+};
+
 export type Message = {
   id: string;
   role: "user" | "assistant";
