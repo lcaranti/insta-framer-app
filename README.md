@@ -8,7 +8,7 @@ Instagram photo curator and carousel framer built with FastAPI, Google ADK, Gemi
 
 ```bash
 cp services/.env.example services/.env
-services/venv/bin/pip install -r services/requirements.txt
+services/venv/bin/pip install -r services/requirements.txt -r services/requirements-dev.txt
 PYTHONPATH=. services/venv/bin/uvicorn services.server:app --reload --port 8000
 ```
 

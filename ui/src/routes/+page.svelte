@@ -16,6 +16,7 @@
   let containerWidth = $state(0);
 
   onMount(() => {
+    appState.warmupBackend();
     const checkMobile = () => (appState.isMobile = window.innerWidth < 1024);
     checkMobile();
     window.addEventListener("resize", checkMobile);
