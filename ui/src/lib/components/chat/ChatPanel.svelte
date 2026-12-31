@@ -72,7 +72,7 @@
           >
             <div class="flex flex-col gap-1 {msg.role === 'user' ? 'items-end' : 'items-start'} max-w-[88%]">
               <div
-                class="px-4 py-2.5 text-[14px] leading-relaxed shadow-sm {msg.role === 'assistant'
+                class="px-4 py-3 text-[14px] leading-relaxed shadow-sm {msg.role === 'assistant'
                   ? 'bg-white border border-black/[0.04] text-[#1D1D1F] rounded-2xl rounded-tl-md markdown-content'
                   : 'bg-[#1D1D1F] text-white rounded-2xl rounded-tr-md whitespace-pre-wrap shadow-[0_1px_0_rgba(255,255,255,0.08)_inset,0_2px_8px_rgba(0,0,0,0.12)]'}"
               >
@@ -154,14 +154,50 @@
   }
 
   /* Markdown Content Styles */
-  :global(.markdown-content p) {
-    margin-bottom: 0.5em;
+  :global(.markdown-content > :first-child) {
+    margin-top: 0;
   }
-  :global(.markdown-content p:last-child) {
+  :global(.markdown-content > :last-child) {
     margin-bottom: 0;
+  }
+  :global(.markdown-content h1),
+  :global(.markdown-content h2),
+  :global(.markdown-content h3),
+  :global(.markdown-content h4) {
+    font-weight: 600;
+    color: #1D1D1F;
+    letter-spacing: -0.01em;
+    line-height: 1.35;
+    margin-top: 1.1em;
+    margin-bottom: 0.45em;
+  }
+  :global(.markdown-content h1) {
+    font-size: 1.15em;
+  }
+  :global(.markdown-content h2) {
+    font-size: 1.05em;
+  }
+  :global(.markdown-content h3) {
+    font-size: 0.95em;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #6E6E73;
+    padding-top: 0.65em;
+    border-top: 1px solid rgba(0, 0, 0, 0.05);
+  }
+  :global(.markdown-content > h3:first-child) {
+    padding-top: 0;
+    border-top: none;
+  }
+  :global(.markdown-content h4) {
+    font-size: 0.95em;
+  }
+  :global(.markdown-content p) {
+    margin-bottom: 0.7em;
   }
   :global(.markdown-content strong) {
     font-weight: 600;
+    color: #1D1D1F;
   }
   :global(.markdown-content em) {
     font-style: italic;
@@ -169,19 +205,32 @@
   :global(.markdown-content ul) {
     list-style-type: disc;
     padding-left: 1.25em;
-    margin-bottom: 0.5em;
+    margin-bottom: 0.8em;
   }
   :global(.markdown-content ol) {
     list-style-type: decimal;
-    padding-left: 1.25em;
-    margin-bottom: 0.5em;
-  }
-  :global(.markdown-content ul:last-child),
-  :global(.markdown-content ol:last-child) {
-    margin-bottom: 0;
+    padding-left: 1.35em;
+    margin-bottom: 0.8em;
   }
   :global(.markdown-content li) {
-    margin-bottom: 0.25em;
+    margin-bottom: 0.45em;
+  }
+  :global(.markdown-content li:last-child) {
+    margin-bottom: 0;
+  }
+  :global(.markdown-content li > p) {
+    margin-bottom: 0.35em;
+  }
+  :global(.markdown-content hr) {
+    border: 0;
+    border-top: 1px solid rgba(0, 0, 0, 0.08);
+    margin: 0.9em 0;
+  }
+  :global(.markdown-content blockquote) {
+    border-left: 2px solid rgba(255, 107, 74, 0.5);
+    padding-left: 0.75em;
+    color: #515154;
+    margin: 0.75em 0;
   }
   :global(.markdown-content code) {
     background-color: rgba(0, 0, 0, 0.05);
@@ -195,7 +244,7 @@
     padding: 0.75em;
     border-radius: 0.5em;
     overflow-x: auto;
-    margin-bottom: 0.5em;
+    margin-bottom: 0.7em;
   }
   :global(.markdown-content pre code) {
     background-color: transparent;
