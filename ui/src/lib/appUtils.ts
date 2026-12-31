@@ -1,3 +1,5 @@
+import type { FramedImage } from "./types.js";
+
 export function computeJustifiedRows(
   images: { id: string; aspectRatio: number }[],
   cWidth: number,
@@ -63,6 +65,42 @@ export async function downloadImage(url: string, filename: string) {
     }
   } catch (error) {
     console.error("Download failed:", error);
+  }
+}
+
+// Browsers silently drop rapid back-to-back programmatic downloads, so space them out.
+const DOWNLOAD_STAGGER_MS = 150;
+
+export function prefersShareSheet() {
+  return window.matchMedia("(pointer: coarse)").matches && typeof navigator.canShare === "function";
+}
+
+async function downloadSequentially(images: FramedImage[]) {
+  for (let i = 0; i < images.length; i += 1) {
+    if (i > 0) {
+      await new Promise((resolve) => setTimeout(resolve, DOWNLOAD_STAGGER_MS));
+    }
+    await downloadImage(images[i].url, images[i].label);
+  }
+}
+
+// navigator.share must be called synchronously from the tap: iOS Safari rejects it once an
+// earlier await has consumed the user gesture, which is why FramedImage carries a ready File.
+export async function saveImages(images: FramedImage[]) {
+  const files = images.map((img) => img.file);
+  if (prefersShareSheet() && navigator.canShare({ files })) {
+    try {
+      await navigator.share({ files });
+    } catch (error) {
+      // AbortError means the user dismissed the share sheet, which is a choice, not a failure.
+      const dismissed = error instanceof DOMException && error.name === "AbortError";
+      if (!dismissed) {
+        console.error("Share failed, falling back to download:", error);
+        await downloadSequentially(images);
+      }
+    }
+  } else {
+    await downloadSequentially(images);
   }
 }
 

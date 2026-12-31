@@ -9,7 +9,6 @@
   import Gallery from "$lib/components/workspace/Gallery.svelte";
   import ActionBar from "$lib/components/workspace/ActionBar.svelte";
   import ChatPanel from "$lib/components/chat/ChatPanel.svelte";
-  import Lightbox from "$lib/components/layout/Lightbox.svelte";
 
   let workspaceContainerRef: HTMLElement | null = $state(null);
   let chatScrollRef: HTMLElement | null = $state(null);
@@ -70,8 +69,6 @@
     {/if}
   </div>
 </div>
-
-<Lightbox />
 
 <style>
   :global(:root) {

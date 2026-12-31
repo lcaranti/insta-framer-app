@@ -179,21 +179,29 @@
     {#each uploadedRows as row, rowIndex}
       <div class="flex" style="gap: {GAP}px; margin-bottom: {rowIndex < uploadedRows.length - 1 ? GAP : 0}px;">
         {#each row as item}
-          {@const img = appState.uploadedImages.find((i) => i.id === item.id)}
+          {@const imgIndex = appState.uploadedImages.findIndex((i) => i.id === item.id)}
+          {@const img = appState.uploadedImages[imgIndex]}
           {#if img}
             <div
               class="relative group overflow-hidden rounded-xl bg-black/[0.02] shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_2px_8px_rgba(0,0,0,0.02)] hover:shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_8px_24px_rgba(0,0,0,0.06)] transition-shadow duration-500"
               style="width: {item.width}px; height: {item.height}px; flex-shrink: 0;"
             >
-              <img
-                src={img.previewUrl}
-                alt="Uploaded preview"
-                class="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
-              />
-              <div class="absolute inset-0 bg-transparent group-hover:bg-black/5 transition-all duration-300"></div>
+              <button
+                class="block h-full w-full cursor-zoom-in"
+                onclick={() => (appState.lightbox = { source: "uploaded", index: imgIndex })}
+                aria-label="View {img.file.name}"
+              >
+                <img
+                  src={img.previewUrl}
+                  alt="Uploaded preview"
+                  class="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                />
+              </button>
+              <div class="pointer-events-none absolute inset-0 bg-transparent group-hover:bg-black/5 transition-all duration-300"></div>
+              <!-- On touch devices removal happens inside the viewer, where the photo can be inspected first. -->
               <button
                 onclick={() => appState.handleImageRemoved(img.id)}
-                class="absolute top-2 right-2 h-6 w-6 rounded-full bg-white/70 backdrop-blur-xl flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-200 hover:bg-[#FF3B30] hover:text-white shadow-sm"
+                class="absolute top-2 right-2 h-6 w-6 rounded-full bg-white/70 backdrop-blur-xl hidden [@media(hover:hover)]:flex items-center justify-center opacity-0 group-hover:opacity-100 transition-all duration-200 hover:bg-[#FF3B30] hover:text-white shadow-sm"
                 aria-label="Remove"
               >
                 <X class="h-3 w-3" />
