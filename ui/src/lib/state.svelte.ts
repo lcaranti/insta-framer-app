@@ -171,6 +171,11 @@ export class AppState {
     return data.response;
   }
 
+  warmupBackend() {
+    // Wake Cloud Run from scale-to-zero while the user is still picking photos.
+    void fetch(`${API_BASE_URL}/health`).catch(() => {});
+  }
+
   async loadUsage() {
     this.usageError = false;
     try {
