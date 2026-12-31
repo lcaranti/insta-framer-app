@@ -85,40 +85,50 @@
     {#each framedRows as row, rowIndex}
       <div class="flex" style="gap: {GAP}px; margin-bottom: {rowIndex < framedRows.length - 1 ? GAP : 0}px;">
         {#each row as item}
-          {@const img = appState.framedImages.find((i) => i.id === item.id)}
+          {@const imgIndex = appState.framedImages.findIndex((i) => i.id === item.id)}
+          {@const img = appState.framedImages[imgIndex]}
           {#if img}
             <div
               class="relative group overflow-hidden rounded-xl bg-black/[0.02] shadow-[0_0_0_1px_rgba(0,0,0,0.04),0_2px_8px_rgba(0,0,0,0.02)] hover:shadow-[0_0_0_1px_rgba(0,0,0,0.06),0_12px_32px_rgba(0,0,0,0.08)] transition-shadow duration-500"
               style="width: {item.width}px; height: {item.height}px; flex-shrink: 0;"
             >
-              <img
-                src={img.url}
-                alt={img.label}
-                crossorigin="anonymous"
-                class="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
-              />
+              <button
+                class="block h-full w-full cursor-zoom-in"
+                onclick={() => (appState.lightbox = { source: "framed", index: imgIndex })}
+                aria-label="View {img.label}"
+              >
+                <img
+                  src={img.url}
+                  alt={img.label}
+                  crossorigin="anonymous"
+                  class="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                />
+              </button>
 
-              <div class="absolute inset-0 flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300">
+              <!-- Touch devices never fire a real hover, so these controls only exist where hover does. -->
+              <div class="pointer-events-none absolute inset-0 hidden [@media(hover:hover)]:flex items-center justify-center gap-2 opacity-0 group-hover:opacity-100 transition-all duration-300">
                 <div class="absolute inset-0 bg-black/15 backdrop-blur-[8px]"></div>
                 <Button
                   variant="ghost"
                   size="icon"
-                  class="relative z-10 h-10 w-10 rounded-full bg-white/80 hover:bg-white text-black shadow-[0_4px_12px_rgba(0,0,0,0.1)] translate-y-1 group-hover:translate-y-0 transition-all duration-300"
-                  onclick={() => (appState.lightboxImage = img)}
+                  class="pointer-events-auto relative z-10 h-10 w-10 rounded-full bg-white/80 hover:bg-white text-black shadow-[0_4px_12px_rgba(0,0,0,0.1)] translate-y-1 group-hover:translate-y-0 transition-all duration-300"
+                  onclick={() => (appState.lightbox = { source: "framed", index: imgIndex })}
+                  aria-label="View {img.label}"
                 >
                   <Maximize2 class="h-4 w-4" />
                 </Button>
                 <Button
                   variant="ghost"
                   size="icon"
-                  class="relative z-10 h-10 w-10 rounded-full bg-white/80 hover:bg-white text-black shadow-[0_4px_12px_rgba(0,0,0,0.1)] translate-y-1 group-hover:translate-y-0 transition-all duration-300 delay-75"
+                  class="pointer-events-auto relative z-10 h-10 w-10 rounded-full bg-white/80 hover:bg-white text-black shadow-[0_4px_12px_rgba(0,0,0,0.1)] translate-y-1 group-hover:translate-y-0 transition-all duration-300 delay-75"
                   onclick={() => downloadImage(img.url, img.label)}
+                  aria-label="Download {img.label}"
                 >
                   <Download class="h-4 w-4" />
                 </Button>
               </div>
 
-              <div class="absolute bottom-0 inset-x-0 p-3 bg-gradient-to-t from-black/25 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+              <div class="pointer-events-none absolute bottom-0 inset-x-0 p-3 bg-gradient-to-t from-black/25 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300">
                 <p class="text-[11px] font-medium text-white/90 tracking-[-0.01em] truncate">
                   {img.label}
                 </p>

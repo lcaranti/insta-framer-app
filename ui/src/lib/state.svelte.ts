@@ -3,6 +3,7 @@ import type {
   FramedImage,
   HistoryTurn,
   ImageMeta,
+  LightboxSource,
   Message,
   PageLayout,
   UploadedImage,
@@ -42,7 +43,7 @@ export class AppState {
   isSending = $state(false);
   agentStatus = $state<string | null>(null);
   uploadNotice = $state<string | null>(null);
-  lightboxImage = $state<FramedImage | null>(null);
+  lightbox = $state<{ source: LightboxSource; index: number } | null>(null);
   inputMessage = $state("");
   usage = $state<Usage | null>(null);
   usageError = $state(false);
@@ -70,7 +71,9 @@ export class AppState {
         URL.revokeObjectURL(img.url);
       }
     }
-    this.lightboxImage = null;
+    if (this.lightbox?.source === "framed") {
+      this.lightbox = null;
+    }
     this.framedAspectRatios = {};
     this.framedImages = next;
   }
@@ -200,10 +203,12 @@ export class AppState {
       const pageNum = String(i + 1).padStart(2, "0");
       const suffix = i === 0 && page.full_frame ? "-cover" : "";
       const label = `page-${pageNum}${suffix}.jpg`;
+      const file = new File([blob], label, { type: "image/jpeg" });
       rendered.push({
         id: `framed-${batchTs}-${pageNum}`,
-        url: URL.createObjectURL(blob),
+        url: URL.createObjectURL(file),
         label,
+        file,
       });
     }
 

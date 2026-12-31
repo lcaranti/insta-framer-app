@@ -2,6 +2,7 @@
 	import "../app.css";
 	import { authState } from "$lib/auth.svelte.js";
 	import Login from "$lib/components/auth/Login.svelte";
+	import Lightbox from "$lib/components/layout/Lightbox.svelte";
 
 	let { children } = $props();
 </script>
@@ -37,4 +38,7 @@
 			{@render children()}
 		</div>
 	</div>
+	<!-- Mounted outside the backdrop-blur column: backdrop-filter makes an ancestor the containing
+	     block for position:fixed, which would trap the viewer inside the centered column on desktop. -->
+	<Lightbox />
 {/if}

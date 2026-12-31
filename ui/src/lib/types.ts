@@ -34,7 +34,10 @@ export type FramedImage = {
   id: string;
   url: string;
   label: string;
+  file: File;
 };
+
+export type LightboxSource = "uploaded" | "framed";
 
 export type Usage = {
   today: {
